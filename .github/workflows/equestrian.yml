@@ -1,0 +1,65 @@
+# Workflow "Agente Equestrian" - versione 1 (07/12/2026, scheda 70)
+# Va messo nel repository vier80/agente-equestrian come  .github/workflows/equestrian.yml
+# («Add file» -> «Create new file», nome .github/workflows/equestrian.yml, incolla, Commit).
+#
+# Si lancia a mano: Actions -> Agente Equestrian -> Run workflow.
+#   dry_run = true  (predefinito) -> PROVA: legge i siti e Notion, NON scrive; rapporto e CSV negli Artifacts
+#   dry_run = false               -> scrive in Notion solo le righe nuove
+# Il lancio automatico (cron-job.org) e l'avvio dell'ELO arriveranno dopo, come per gli altri sport.
+name: Agente Equestrian
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Solo prova (non scrive su Notion)?"
+        type: choice
+        options: ["true", "false"]
+        default: "true"
+      solo_gara:
+        description: "Facoltativo: id Longines della gara (es. 2536) o un pezzo del nome (es. basel). Scrivi SOLO il valore."
+        default: ""
+      data_inizio:
+        description: "Prima data da leggere (AAAA-MM-GG)"
+        default: "2025-01-01"
+      salva_pagine:
+        description: "Salvare le pagine lette (al massimo 60) negli Artifacts, per controllo?"
+        type: choice
+        options: ["false", "true"]
+        default: "false"
+
+# un lancio alla volta: due lanci insieme potrebbero scrivere doppioni in Notion
+concurrency:
+  group: agente-equestrian
+  cancel-in-progress: false
+
+jobs:
+  agente:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Installa il necessario
+        run: pip install -r requirements.txt
+      - name: Legge i cronometristi e scrive su Notion
+        env:
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          NOTION_DATABASE_ID: ${{ secrets.NOTION_DATABASE_ID }}
+          DRY_RUN: ${{ inputs.dry_run || 'true' }}
+          SOLO_GARA: ${{ inputs.solo_gara }}
+          DATA_INIZIO: ${{ inputs.data_inizio || '2025-01-01' }}
+          SALVA_PAGINE: ${{ inputs.salva_pagine || 'false' }}
+        run: python -u scrape_equestrian.py
+      - name: Conserva rapporto, CSV e pagine (scaricabili da "Artifacts")
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapporto-equestrian
+          path: |
+            rapporto_equestrian.txt
+            prova_equestrian.csv
+            pagine/
+          if-no-files-found: ignore
