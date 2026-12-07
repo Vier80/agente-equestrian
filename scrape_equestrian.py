@@ -1,0 +1,576 @@
+#!/usr/bin/env python3
+"""Agente Equestrian – risultati di dressage, completo e salto (cronometristi) -> Notion (scheda 70)
+
+Versione 0.1 (07/12/2026, sessione 2)
+-------------------------------------
+Il database ufficiale FEI (data.fei.org) blocca i server di GitHub (DataDome, sonda 0.1): per decisione
+di Gualtiero (piano B2) i risultati si leggono dai siti dei CRONOMETRISTI, tutti verificati da GitHub
+con la sonda 0.2 il 07/12/2026:
+  - Longines Timing / Hippodata: le gare si trovano DA SOLE nel calendario JSON
+        https://results.hippo-server.net/api/jsonGetCalendar.php?year=AAAA&tz=Europe%2FRome
+    (Coppa del Mondo e Finali, League of Nations, Europei, Mondiali, CCI5*-L...);
+  - SCG Visual, World Sport Timing, sito di Badminton: le gare sono elencate a mano nel file
+    gare_extra.csv (una riga per prova). Per aggiungere una gara mancante basta una riga nuova.
+La lettura delle pagine HTML è nel file lettori_equestrian.py (versione 0.1).
+
+Cosa scrive (database Notion "🐎 Agente Equestrian", creato da Claude il 07/12/2026)
+  - UNA RIGA PER BINOMIO (cavaliere + cavallo) E PER PROVA, con posizione, stato (RT, EL...) e punteggio;
+  - UNA RIGA PER SQUADRA nelle prove a squadre, con i binomi nel campo "Componenti".
+  Scrive solo righe NUOVE (chiave "ID univoco"): nessuna modifica e nessuna cancellazione (README regola 10).
+
+Prove tenute (decisioni di Gualtiero del 07/12/2026, scheda 70 §2)
+  - solo Grand Prix, Nations Cup, Coppa del Mondo e campionati; per il Grand Slam solo il Rolex Grand Prix;
+  - completo: CCI5*-L, campionati e Nations Cup; dressage: Grand Prix, Grand Prix Special e Freestyle;
+  - dal 1/1/2025.
+
+Variabili (Secrets del repository): NOTION_TOKEN, NOTION_DATABASE_ID.
+DRY_RUN=true (predefinito) = solo prova: legge Notion se può, NON scrive, e salva prova_equestrian.csv
+e rapporto_equestrian.txt.
+Facoltative: DATA_INIZIO (AAAA-MM-GG), SOLO_GARA (id Longines o pezzo del nome, es. 2536 oppure basel),
+SALVA_PAGINE=true (salva le pagine lette nella cartella pagine/, per controllo), TEMPO_MAX_MINUTI.
+
+Uso
+---
+  DRY_RUN=true  python scrape_equestrian.py          prova
+  DRY_RUN=false python scrape_equestrian.py          scrittura su Notion
+  SOLO_GARA=2536 python scrape_equestrian.py         una sola gara (Finale di Coppa del Mondo 2025)
+"""
+import csv
+import os
+import re
+import sys
+import time
+import unicodedata
+from collections import Counter
+from datetime import date, datetime
+from pathlib import Path
+
+import requests
+from bs4 import BeautifulSoup
+
+from lettori_equestrian import LETTORI, pulisci
+
+CARTELLA = Path(__file__).resolve().parent
+AVVIO = time.monotonic()
+VERSIONE = "0.1"
+
+# ====================================================================== IMPOSTAZIONI
+DATA_INIZIO = os.getenv("DATA_INIZIO", "").strip() or "2025-01-01"
+# Se nel campo si scrive anche il nome del campo («solo_gara = 2536») o le virgolette, li tolgo
+# (errore già capitato con taekwondo e shooting, README §5).
+SOLO_GARA = re.sub(r"^\s*solo_gara\s*[=:]\s*", "", os.getenv("SOLO_GARA", ""), flags=re.I)
+SOLO_GARA = SOLO_GARA.strip().strip("'\"").strip().lower()
+SALVA_PAGINE = os.getenv("SALVA_PAGINE", "false").strip().lower() == "true"
+PAUSA = 1.0                         # secondi tra una richiesta e l'altra ai siti (cortesia)
+PAUSA_NOTION = 0.35                 # secondi tra una scrittura e l'altra su Notion
+TEMPO_MAX_MINUTI = float(os.getenv("TEMPO_MAX_MINUTI", "").strip() or 330)
+
+NOTION_TOKEN = os.getenv("NOTION_TOKEN", "").strip()
+_grezzo = os.getenv("NOTION_DATABASE_ID", "").strip().replace("-", "")
+_trovato = re.search(r"[0-9a-fA-F]{32}", _grezzo)
+DATABASE_ID = _trovato.group(0) if _trovato else _grezzo
+DRY_RUN = os.getenv("DRY_RUN", "true").strip().lower() != "false"
+
+INTESTAZIONI = {
+    # Ci presentiamo per quello che siamo: un piccolo agente non commerciale del progetto LA28.
+    "User-Agent": f"LA28-agente-equestrian/{VERSIONE} (progetto personale non commerciale; github.com/vier80)",
+    "Accept": "text/html,application/json",
+    "Accept-Language": "en",
+}
+NOTION_HEADERS = {
+    "Authorization": f"Bearer {NOTION_TOKEN}",
+    "Notion-Version": "2022-06-28",            # stessa versione degli altri agenti
+    "Content-Type": "application/json",
+}
+
+CALENDARIO = "https://results.hippo-server.net/api/jsonGetCalendar.php?year={anno}&tz=Europe%2FRome"
+PROGRAMMA = "https://results.hippodata.de/{anno}/{id}/html/en/longinestiming/index.html"
+
+# Nomi ESATTI delle colonne del db "🐎 Agente Equestrian" (creato da Claude il 07/12/2026, scheda 70 §7)
+COLONNE = {
+    "titolo": "Riga", "cavaliere": "Cavaliere", "noc": "NOC", "id_fei": "ID FEI",
+    "cavallo": "Cavallo", "id_cavallo": "ID cavallo", "componenti": "Componenti",
+    "disciplina": "Disciplina", "tipo": "Tipo", "prova": "Prova", "torneo": "Torneo",
+    "livello": "Livello", "posizione": "Posizione", "stato": "Stato", "punteggio": "Punteggio",
+    "dettaglio": "Dettaglio", "data": "Data", "fonte": "Fonte", "cronometrista": "Cronometrista",
+    "uid": "ID univoco",
+}
+
+# ---------------------------------------------------------------------- SCELTA DELLE GARE LONGINES
+# Una gara del calendario si legge se la sua descrizione (codici FEI) contiene uno di questi codici.
+# CSI5*-W = tappa di Coppa del Mondo di salto di livello 5 stelle (le CSI2/3/4*-W sono escluse);
+# CDI-W = tappa di Coppa del Mondo di dressage; LLN = Longines League of Nations (Nations Cup di salto);
+# CH-EU / CH-M = Europei / Mondiali (S salto, D dressage, C completo); CCI5*-L = completo 5 stelle.
+CODICI_GARA = re.compile(r"CSI-?W Final|CDI-?W Final|CSI5\*-W|CDI-?W\b|CSIO5\*-LLN|LLN Final|CDIO5\*"
+                         r"|CH-EU-[SDC]\b|CH-M-[SDC]\b|CCI5\*-L", re.I)
+
+# Dentro una gara: quali prove tenere (blocchi del programma, per disciplina).
+NOMI_SALTO = re.compile(r"World Cup|Nations|League of Nations|Grand Prix|World Championship|European Championship", re.I)
+NOMI_DRESSAGE = re.compile(r"Grand Prix|World Championship|European Championship|Team Fin", re.I)
+NOMI_COMPLETO = re.compile(r"CCI5|World Championship|European Championship|Nations", re.I)
+# Parole che escludono una prova (giovani cavalieri, cavalli giovani, amatori, categorie minori...)
+ESCLUSE = re.compile(r"U ?25|16-25|Young|YH|Amateur|Junior|Children|Pony|Training|Inspection|Stiftung"
+                     r"|Intermediate|Prix St|Para |CSI[1-4]\*|CDI[1-4]\*|CSIU|CDIU|CSIAm|CSIJ|CSICh|CSIP\b"
+                     r"|CDIY|CDIJ|CCI4|Curent|Current|after Dressage|after Cross", re.I)
+
+
+def log(testo=""):
+    """Stampa a video e conserva la riga per rapporto_equestrian.txt."""
+    print(testo, flush=True)
+    _righe_log.append(str(testo))
+
+
+_righe_log = []
+
+
+def minuti():
+    return (time.monotonic() - AVVIO) / 60
+
+
+# ====================================================================== DOWNLOAD
+_sessione = requests.Session()
+_sessione.headers.update(INTESTAZIONI)
+richieste = Counter()                 # ok, errori
+pagine_salvate = 0
+
+
+def pagina_intera(testo, fornitore):
+    """True se la pagina sembra arrivata per intero (lezione della sonda 0.2):
+    le pagine Longines finiscono con la data di aggiornamento «gg.mm.aaaa - hh:mm:ss»,
+    le altre contengono </html> (Badminton ha un commento DOPO </html>)."""
+    coda = testo[-600:]
+    if fornitore == "LONGINES":
+        return bool(re.search(r"\d{2}\.\d{2}\.\d{4} - \d{2}:\d{2}:\d{2}", coda)) or "</html>" in testo.lower()
+    return "</html>" in testo.lower()
+
+
+def scarica(url, fornitore="LONGINES", json=False):
+    """Scarica una pagina; riprova fino a 3 volte (errori di rete, pagine tagliate).
+    Restituisce il testo (o i dati JSON) oppure None."""
+    global pagine_salvate
+    for tentativo in range(3):
+        try:
+            time.sleep(PAUSA)
+            r = _sessione.get(url, timeout=60)
+            if r.status_code == 404:
+                richieste["404"] += 1
+                return None
+            r.raise_for_status()
+            if "charset" not in r.headers.get("Content-Type", "").lower():
+                r.encoding = "utf-8"          # le pagine Longines non dichiarano la codifica
+            if json:
+                richieste["ok"] += 1
+                return r.json()
+            testo = r.text
+            if not pagina_intera(testo, fornitore):
+                raise ValueError("pagina tagliata")
+            richieste["ok"] += 1
+            if SALVA_PAGINE and pagine_salvate < 60:
+                (CARTELLA / "pagine").mkdir(exist_ok=True)
+                nome = re.sub(r"[^A-Za-z0-9._-]+", "_", url.split("//")[-1])[-90:]
+                (CARTELLA / "pagine" / nome).write_text(testo, encoding="utf-8")
+                pagine_salvate += 1
+            return testo
+        except (requests.RequestException, ValueError) as e:
+            if tentativo == 2:
+                log(f"    ERRORE su {url}: {e}")
+            time.sleep(3 + 3 * tentativo)
+    richieste["errori"] += 1
+    return None
+
+
+# ====================================================================== CALENDARIO LONGINES
+def data_iso(testo):
+    """'01.04.2025' -> '2025-04-01' (stringa vuota se la data non si legge)."""
+    try:
+        return datetime.strptime((testo or "").strip(), "%d.%m.%Y").date().isoformat()
+    except ValueError:
+        return ""
+
+
+def gare_longines(inizio, oggi):
+    """Gare del calendario Longines da leggere (dal DATA_INIZIO a oggi, con i codici scelti)."""
+    scelte, viste = [], 0
+    for anno in range(inizio.year, oggi.year + 1):
+        dati = scarica(CALENDARIO.format(anno=anno), json=True)
+        if dati is None:
+            log(f"ATTENZIONE: calendario Longines {anno} non letto.")
+            continue
+        # Da GitHub arriva una LISTA, dal browser un OGGETTO {"0": ..., "1": ...}: gestisco i due casi
+        elenco = list(dati.values()) if isinstance(dati, dict) else list(dati)
+        viste += len(elenco)
+        for g in elenco:
+            inizio_gara, fine_gara = data_iso(g.get("start_date")), data_iso(g.get("end_date"))
+            if not inizio_gara or g.get("canceled"):
+                continue
+            if inizio_gara < inizio.isoformat() or inizio_gara > oggi.isoformat():
+                continue
+            if SOLO_GARA and SOLO_GARA != str(g.get("id")) and \
+                    SOLO_GARA not in f"{g.get('name', '')} {g.get('city', '')}".lower():
+                continue
+            if not CODICI_GARA.search(g.get("description") or ""):
+                continue
+            g["_anno"], g["_fine"] = anno, fine_gara or inizio_gara
+            scelte.append(g)
+    log(f"Calendario Longines: {viste} gare lette, {len(scelte)} con i codici scelti.")
+    return scelte
+
+
+def livello_longines(gara, testo_prova, disciplina):
+    """Livello della prova (colonna "Livello")."""
+    codici = gara.get("description") or ""
+    if re.search(r"CH-M-", codici) and re.search(r"World Championship", testo_prova, re.I):
+        return "Campionati del Mondo"
+    if re.search(r"CH-EU-", codici) and re.search(r"European Championship|Championship", testo_prova, re.I):
+        return "Campionati Europei"
+    if re.search(r"CH-M-", codici):
+        return "Campionati del Mondo"
+    if re.search(r"CH-EU-", codici):
+        return "Campionati Europei"
+    if re.search(r"World Cup", testo_prova, re.I):
+        return "Finale Coppa del Mondo" if re.search(r"W Final", codici) else "Coppa del Mondo"
+    if re.search(r"Nations|League of Nations", testo_prova, re.I):
+        return "Finale Nations Cup" if re.search(r"LLN Final|NC Final", codici) else "Nations Cup"
+    if disciplina == "Eventing":
+        return "CCI5*-L"
+    return "Grand Prix 5*"
+
+
+def prove_da_leggere(html_programma, gara):
+    """Dal programma di una gara Longines, le prove da tenere: lista di
+    (numero, disciplina, testo completo, nome della prova, indirizzo della classifica)."""
+    soup = BeautifulSoup(html_programma, "html.parser")
+    prove, visti = [], set()
+    for blocco in soup.find_all("div", class_=re.compile(r"^hd_disciplin_")):
+        classe = blocco.get("class")[0].replace("hd_disciplin_", "")
+        disciplina = {"jumping": "Jumping", "dressage": "Dressage", "eventing": "Eventing"}.get(classe)
+        link = blocco.find("a", href=re.compile(r"resultlist_"))
+        if disciplina is None or link is None:
+            continue                         # volteggio, attacchi, para dressage, blocchi senza classifica
+        indirizzo = link["href"]
+        if indirizzo in visti:
+            continue                         # il programma ripete i blocchi (vista per giorno e vista completa)
+        visti.add(indirizzo)
+        parti = [pulisci(blocco.find(class_=c).get_text(" ")) for c in
+                 ("hd_cl_numbers", "hd_cl_sponsor", "hd_cl_name", "hd_cl_text") if blocco.find(class_=c)]
+        numero = parti[0] if parti else ""
+        testo = " · ".join(p for p in parti[1:] if p)          # testo completo: serve per la scelta
+        nome_prova = " · ".join(p for p in parti[1:3] if p)    # sponsor + nome: va nella colonna Prova
+        if ESCLUSE.search(testo):
+            continue
+        if disciplina == "Jumping" and not NOMI_SALTO.search(testo):
+            continue
+        if disciplina == "Dressage" and not NOMI_DRESSAGE.search(testo):
+            continue
+        if disciplina == "Eventing":
+            # del completo si tiene solo la classifica finale (numero che finisce con S = salto, ultima prova)
+            if not (NOMI_COMPLETO.search(testo) and re.search(r"S$|Final", numero + " " + testo)):
+                continue
+        prove.append((numero, disciplina, testo, nome_prova, indirizzo))
+    return prove
+
+
+# ====================================================================== RIGHE PER NOTION
+def chiave(testo):
+    """Testo semplificato per l'ID univoco: minuscole, senza accenti e senza spazi doppi."""
+    t = unicodedata.normalize("NFKD", testo or "").encode("ascii", "ignore").decode()
+    return re.sub(r"\s+", " ", t).strip().lower()
+
+
+def punteggio_finale(punteggi):
+    """L'ultimo valore non vuoto (dressage: %, completo: totale, salto: ultimo tempo o penalità)."""
+    for p in reversed(punteggi):
+        p = p.replace("=", "").strip()
+        if p:
+            return p
+    return ""
+
+
+def righe_da_classifica(r, base, uid_base):
+    """Trasforma il risultato di un lettore in righe per Notion.
+    base = campi comuni (Disciplina, Torneo, Livello, Data, Fonte, Cronometrista, Prova)."""
+    righe = []
+    if r["squadre"]:
+        for s in r["squadre"]:
+            membri = " / ".join(
+                f"{c['cavaliere']} ({c['cavallo']}: {' · '.join(x for x in c['punteggi'] if x)})"
+                for c in s.get("componenti", []))
+            noc = next((c["noc"] for c in s.get("componenti", []) if c["noc"]), "")
+            righe.append({**base, "Tipo": "Squadra",
+                          "Riga": f"{s['squadra']} (squadra)", "Cavaliere": s["squadra"], "NOC": noc,
+                          "ID FEI": "", "Cavallo": "", "ID cavallo": "", "Componenti": membri,
+                          "Posizione": s.get("posizione"),
+                          "Stato": "" if s.get("posizione") else "NC",
+                          "Punteggio": punteggio_finale(s.get("punteggi", [])),
+                          "Dettaglio": " · ".join(s.get("punteggi", [])),
+                          "ID univoco": f"{uid_base}|SQUADRA|{chiave(s['squadra'])}"})
+        return righe
+    for b in r["binomi"]:
+        chi = b["id_fei"] or chiave(b["cavaliere"])
+        cosa = b["id_cavallo"] or chiave(b["cavallo"])
+        righe.append({**base, "Tipo": "Individuale",
+                      "Riga": f"{b['cavaliere']} · {b['cavallo']}", "Cavaliere": b["cavaliere"],
+                      "NOC": b["noc"], "ID FEI": b["id_fei"], "Cavallo": b["cavallo"],
+                      "ID cavallo": b["id_cavallo"], "Componenti": "",
+                      "Posizione": b["posizione"], "Stato": b["stato"],
+                      "Punteggio": "" if b["stato"] else punteggio_finale(b["punteggi"]),
+                      "Dettaglio": " · ".join(b["punteggi"]),
+                      "ID univoco": f"{uid_base}|{chi}|{cosa}"})
+    return righe
+
+
+# ====================================================================== NOTION
+def notion(metodo, percorso, **kwargs):
+    """Chiamata all'API di Notion; riprova se Notion è occupato (429) o in errore (5xx)."""
+    r = None
+    for tentativo in range(5):
+        r = requests.request(metodo, "https://api.notion.com/v1" + percorso,
+                             headers=NOTION_HEADERS, timeout=60, **kwargs)
+        if r.status_code == 429 or r.status_code >= 500:
+            time.sleep(float(r.headers.get("Retry-After", 2)) + tentativo)
+            continue
+        break
+    if r.status_code == 404:
+        raise RuntimeError("Notion non trova il database: aprilo, ••• → Connessioni, "
+                           "aggiungi la connessione «Agente Squash».")
+    if not r.ok:
+        raise RuntimeError(f"Notion ha risposto {r.status_code}: {r.text[:400]}")
+    return r.json()
+
+
+def controlla_colonne():
+    """Si ferma se nel database manca una colonna con il nome esatto della scheda 70."""
+    props = notion("GET", f"/databases/{DATABASE_ID}")["properties"]
+    mancanti = [c for c in COLONNE.values() if c not in props]
+    if mancanti:
+        sys.exit("ERRORE: nel database non trovo le colonne: " + ", ".join(mancanti)
+                 + ". Colonne presenti: " + ", ".join(props))
+
+
+LIMITE_NOTION = 10000   # una ricerca dell'API Notion restituisce al massimo 10.000 righe (README regola 11)
+
+
+def id_gia_presenti():
+    """Tutti gli 'ID univoco' già in Notion, letti Cronometrista per Cronometrista e Disciplina per
+    Disciplina (12 ricerche) per stare lontani dal limite delle 10.000 righe."""
+    ids = set()
+    for crono in ("Longines", "SCG", "WST", "Badminton"):
+        for disc in ("Dressage", "Eventing", "Jumping"):
+            n, cursore = 0, None
+            while True:
+                corpo = {"page_size": 100, "filter": {"and": [
+                    {"property": COLONNE["cronometrista"], "select": {"equals": crono}},
+                    {"property": COLONNE["disciplina"], "select": {"equals": disc}}]}}
+                if cursore:
+                    corpo["start_cursor"] = cursore
+                dati = notion("POST", f"/databases/{DATABASE_ID}/query", json=corpo)
+                for pagina in dati["results"]:
+                    parti = pagina["properties"].get(COLONNE["uid"], {}).get("rich_text") or []
+                    t = "".join(p.get("plain_text", "") for p in parti)
+                    if t:
+                        ids.add(t)
+                    n += 1
+                if not dati.get("has_more"):
+                    break
+                cursore = dati["next_cursor"]
+            if n >= LIMITE_NOTION:
+                sys.exit(f"ERRORE: {crono}/{disc}: {n} righe, è il limite di Notion. Va divisa ancora la lettura.")
+    return ids
+
+
+def testo(v):
+    return {"rich_text": [{"text": {"content": str(v)[:2000]}}] if v not in (None, "") else []}
+
+
+def scelta(v):
+    # nei select di Notion le virgole non sono ammesse
+    return {"select": {"name": str(v).replace(",", " ")[:100]} if v else None}
+
+
+NOMI_CRONO = {"LONGINES": "Longines", "SCG": "SCG", "WST": "WST", "BADMINTON": "Badminton"}
+
+
+def crea_riga(r):
+    """Scrive una riga nuova nel database (non modifica e non cancella mai righe esistenti)."""
+    props = {
+        COLONNE["titolo"]: {"title": [{"text": {"content": r["Riga"][:2000]}}]},
+        COLONNE["cavaliere"]: testo(r["Cavaliere"]), COLONNE["noc"]: testo(r["NOC"]),
+        COLONNE["id_fei"]: testo(r["ID FEI"]), COLONNE["cavallo"]: testo(r["Cavallo"]),
+        COLONNE["id_cavallo"]: testo(r["ID cavallo"]), COLONNE["componenti"]: testo(r["Componenti"]),
+        COLONNE["disciplina"]: scelta(r["Disciplina"]), COLONNE["tipo"]: scelta(r["Tipo"]),
+        COLONNE["prova"]: testo(r["Prova"]), COLONNE["torneo"]: scelta(r["Torneo"]),
+        COLONNE["livello"]: scelta(r["Livello"]),
+        COLONNE["posizione"]: {"number": r["Posizione"]},
+        COLONNE["stato"]: scelta(r["Stato"]),
+        COLONNE["punteggio"]: testo(r["Punteggio"]), COLONNE["dettaglio"]: testo(r["Dettaglio"]),
+        COLONNE["data"]: {"date": {"start": r["Data"]} if r["Data"] else None},
+        COLONNE["fonte"]: {"url": r["Fonte"] or None},
+        COLONNE["cronometrista"]: scelta(NOMI_CRONO.get(r["Cronometrista"], r["Cronometrista"])),
+        COLONNE["uid"]: testo(r["ID univoco"]),
+    }
+    notion("POST", "/pages", json={"parent": {"database_id": DATABASE_ID}, "properties": props})
+
+
+# ====================================================================== GIRO COMPLETO
+def nome_torneo(gara):
+    """Nome della gara Longines con l'anno (es. 'The FEI World Cup™ Finals Basel 2025'), senza virgole."""
+    nome = pulisci((gara.get("name") or "").replace("™", "").replace(",", " "))
+    anno = str(gara["_anno"])
+    return nome if anno in nome else f"{nome} {anno}"
+
+
+def leggi_extra():
+    """Righe del file gare_extra.csv (le righe con # sono commenti)."""
+    file = CARTELLA / "gare_extra.csv"
+    if not file.exists():
+        log("gare_extra.csv non trovato: leggo solo le gare Longines.")
+        return []
+    righe = [l for l in file.read_text(encoding="utf-8").splitlines() if l.strip() and not l.lstrip().startswith("#")]
+    lettore = csv.DictReader(righe, delimiter=";")
+    extra = []
+    for r in lettore:
+        r = {k.strip(): (v or "").strip() for k, v in r.items() if k}
+        if r.get("fornitore", "").upper() not in LETTORI or not r.get("indirizzo"):
+            log(f"  · riga di gare_extra.csv ignorata (fornitore o indirizzo mancante): {r}")
+            continue
+        if r.get("data") and r["data"] < DATA_INIZIO:
+            continue
+        if SOLO_GARA and SOLO_GARA not in f"{r.get('torneo', '')} {r['indirizzo']}".lower():
+            continue
+        extra.append(r)
+    return extra
+
+
+COLONNE_CSV = ["ID univoco", "Cronometrista", "Torneo", "Livello", "Data", "Disciplina", "Tipo", "Prova",
+               "Posizione", "Stato", "Riga", "Cavaliere", "NOC", "ID FEI", "Cavallo", "ID cavallo",
+               "Componenti", "Punteggio", "Dettaglio", "Fonte"]
+
+
+def esegui():
+    inizio = datetime.strptime(DATA_INIZIO, "%Y-%m-%d").date()
+    oggi = date.today()
+    gia = set()
+    if NOTION_TOKEN and DATABASE_ID:
+        try:
+            controlla_colonne()
+            gia = id_gia_presenti()
+            log(f"{'(prova) ' if DRY_RUN else ''}Righe già presenti in Notion: {len(gia)}")
+        except (RuntimeError, SystemExit) as e:
+            if not DRY_RUN:
+                raise
+            log(f"(prova) Notion non letto: {e}")
+    elif not DRY_RUN:
+        sys.exit("ERRORE: mancano NOTION_TOKEN o NOTION_DATABASE_ID (Secrets del repository).")
+
+    # 1) Elenco delle classifiche da leggere: (fornitore, indirizzo, campi comuni, ID univoco di base)
+    da_leggere = []
+    for g in gare_longines(inizio, oggi):
+        programma = scarica(PROGRAMMA.format(anno=g["_anno"], id=g["id"]))
+        if programma is None:
+            log(f"  · programma non letto: {g.get('name')} ({g['id']})")
+            continue
+        prove = prove_da_leggere(programma, g)
+        log(f"  {g.get('start_date')} {g.get('city', '')[:18]:<18} {(g.get('name') or '')[:48]:<48} "
+            f"prove scelte: {len(prove)}")
+        for numero, disciplina, testo_prova, nome_prova, indirizzo in prove:
+            base = {"Cronometrista": "LONGINES", "Torneo": nome_torneo(g), "Disciplina": disciplina,
+                    "Livello": livello_longines(g, testo_prova, disciplina), "Data": g["_fine"],
+                    "Fonte": indirizzo, "Prova": f"{numero} · {nome_prova}"[:300]}
+            da_leggere.append(("LONGINES", indirizzo, base, f"LON|{g['id']}|{numero}"))
+    for r in leggi_extra():
+        fornitore = r["fornitore"].upper()
+        base = {"Cronometrista": fornitore, "Torneo": r.get("torneo", ""), "Disciplina": r.get("disciplina", ""),
+                "Livello": r.get("livello", ""), "Data": r.get("data", ""), "Fonte": r["indirizzo"], "Prova": ""}
+        uid = f"{fornitore[:3]}|{re.sub(r'^https?://', '', r['indirizzo']).rstrip('/')}"
+        da_leggere.append((fornitore, r["indirizzo"], base, uid))
+    log(f"\nClassifiche da leggere: {len(da_leggere)}{' · filtro SOLO_GARA: ' + SOLO_GARA if SOLO_GARA else ''}\n")
+
+    # 2) Lettura delle classifiche e scrittura
+    uscita, scritte, errori, vuote = [], 0, 0, []
+    for fornitore, indirizzo, base, uid_base in da_leggere:
+        html = scarica(indirizzo, fornitore)
+        if html is None:
+            errori += 1
+            continue
+        risultato = LETTORI[fornitore](html)
+        if not base["Prova"]:
+            base["Prova"] = f"{risultato['numero']} · {risultato['prova']}".strip(" ·")
+        righe = righe_da_classifica(risultato, base, uid_base)
+        if not righe:
+            vuote.append(f"{base['Torneo']} · {base['Prova'][:60]}")
+        nuove = [x for x in righe if x["ID univoco"] not in gia]
+        primo = next((x for x in righe if x["Posizione"] == 1), None)
+        log(f"  {base['Data']} {base['Disciplina']:<9} {base['Torneo'][:34]:<34} {base['Prova'][:40]:<40} "
+            f"righe {len(righe):>3} · nuove {len(nuove):>3}"
+            + (f" · 1°: {primo['Cavaliere']}" if primo else ""))
+        uscita.extend(righe)
+        if DRY_RUN:
+            continue
+        for n in nuove:
+            if minuti() > TEMPO_MAX_MINUTI:
+                log(f"ATTENZIONE: fermo dopo {TEMPO_MAX_MINUTI:.0f} minuti; il prossimo lancio riprende da qui.")
+                return chiudi(uscita, scritte, errori + 1, vuote)
+            try:
+                crea_riga(n)
+                gia.add(n["ID univoco"])
+                scritte += 1
+                time.sleep(PAUSA_NOTION)
+            except RuntimeError as e:
+                log(f"      Errore su {n['Riga']}: {e}")
+                errori += 1
+    return chiudi(uscita, scritte, errori, vuote)
+
+
+def chiudi(uscita, scritte, errori, vuote):
+    """CSV di controllo e riepilogo finale."""
+    with open(CARTELLA / "prova_equestrian.csv", "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.DictWriter(f, fieldnames=COLONNE_CSV, delimiter=";", extrasaction="ignore")
+        w.writeheader()
+        w.writerows(uscita)
+    log("\n" + "=" * 78)
+    log("RIEPILOGO")
+    log("=" * 78)
+    log("Per livello: " + ", ".join(f"{k}={v}" for k, v in Counter(r["Livello"] for r in uscita).most_common()))
+    log("Per disciplina e tipo: " + ", ".join(f"{k[0]} {k[1]}={v}" for k, v in
+                                               Counter((r["Disciplina"], r["Tipo"]) for r in uscita).most_common()))
+    log("Per cronometrista: " + ", ".join(f"{k}={v}" for k, v in Counter(r["Cronometrista"] for r in uscita).most_common()))
+    log("Stati dei non classificati: " + (", ".join(f"{k}={v}" for k, v in
+                                                    Counter(r["Stato"] for r in uscita if r["Stato"]).most_common()) or "nessuno"))
+    log(f"Righe con ID FEI del cavaliere: {sum(1 for r in uscita if r['ID FEI'])} su {len(uscita)}")
+    log(f"ID univoci ripetuti: {len(uscita) - len({r['ID univoco'] for r in uscita})} (deve essere 0)")
+    if vuote:
+        log(f"Classifiche lette ma vuote (struttura diversa o non ancora pubblicate): {len(vuote)}")
+        for v in vuote[:30]:
+            log(f"  · {v}")
+    ita = [r for r in uscita if r["NOC"] == "ITA" and r["Posizione"] and r["Posizione"] <= 3]
+    log(f"\nControllo a campione · podi italiani: {len(ita)}")
+    for r in ita[:20]:
+        log(f"  {r['Torneo'][:40]} | {r['Prova'][:40]} | {r['Posizione']}° {r['Riga']} {r['Punteggio']}")
+    log(f"\nRichieste riuscite: {richieste['ok']} · non trovate (404): {richieste['404']} · fallite: {richieste['errori']}")
+    if DRY_RUN:
+        log("\nPROVA terminata: nessuna scrittura su Notion. File: prova_equestrian.csv, rapporto_equestrian.txt.")
+    else:
+        log(f"\nFatto. Righe scritte in Notion: {scritte}. Errori: {errori}. Minuti: {minuti():.0f}.")
+    return 1 if errori or not uscita else 0
+
+
+def main():
+    log(f"Agente Equestrian {VERSIONE} · {'SOLO PROVA (non scrive su Notion)' if DRY_RUN else 'SCRITTURA su Notion'}"
+        f" · {datetime.now():%d/%m/%Y %H:%M} · dal {DATA_INIZIO}")
+    return esegui()
+
+
+if __name__ == "__main__":
+    codice = 1
+    try:
+        codice = main()
+    except SystemExit as e:
+        codice = e.code if isinstance(e.code, int) else 1
+        if not isinstance(e.code, int):
+            log(str(e.code))
+    except Exception:                       # qualsiasi errore finisce nel rapporto
+        import traceback
+        log(traceback.format_exc())
+    finally:
+        (CARTELLA / "rapporto_equestrian.txt").write_text("\n".join(_righe_log) + "\n", encoding="utf-8")
+    sys.exit(codice)
