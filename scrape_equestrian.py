@@ -1,6 +1,21 @@
 #!/usr/bin/env python3
 """Agente Equestrian – risultati di dressage, completo e salto (cronometristi) -> Notion (scheda 70)
 
+Versione 0.2 (07/12/2026, dopo la prima prova su GitHub: 164 classifiche, 5.322 righe, 0 errori)
+-------------------------------------
+Novità della 0.2
+  - Escluse le prove nazionali, pony, giovani, categorie 1-4 stelle, altezze 1,40-1,45 m e le
+    QUALIFICAZIONI al Grand Prix (es. «Grand Prix Qualifier», «qualification for…»): la prova a vuoto
+    ne aveva prese molte (Bordeaux «Super As Poney», «Championnat», Lione «Top 10», «Grand National FFE»,
+    Mechelen «CSIYJ», Toronto «Royal 2* Grand Prix», Helsinki «CSI 1*»…). Esclusi anche i numeri di
+    prova che iniziano con N (nazionali) o P (pony).
+  - Dressage solo nelle gare con una categoria internazionale di dressage (CDI-W, CDIO, CDI5*,
+    campionati, finali) oppure con prove di Coppa del Mondo nel programma (es. Toronto); niente
+    dressage nazionale (Oslo «Nat. Dressur») o di categoria minore (Helsinki CDI3*).
+  - Completo: corretto un errore della 0.1 che non trovava la classifica finale di Luhmühlen
+    (il numero «01S» si controllava insieme al nome della prova).
+  - Lettori 0.2: posizioni dei campionati senza numero, squadre del dressage, premi tolti, stati in sigla.
+
 Versione 0.1 (07/12/2026, sessione 2)
 -------------------------------------
 Il database ufficiale FEI (data.fei.org) blocca i server di GitHub (DataDome, sonda 0.1): per decisione
@@ -52,7 +67,7 @@ from lettori_equestrian import LETTORI, pulisci
 
 CARTELLA = Path(__file__).resolve().parent
 AVVIO = time.monotonic()
-VERSIONE = "0.1"
+VERSIONE = "0.2"
 
 # ====================================================================== IMPOSTAZIONI
 DATA_INIZIO = os.getenv("DATA_INIZIO", "").strip() or "2025-01-01"
@@ -109,9 +124,22 @@ NOMI_SALTO = re.compile(r"World Cup|Nations|League of Nations|Grand Prix|World C
 NOMI_DRESSAGE = re.compile(r"Grand Prix|World Championship|European Championship|Team Fin", re.I)
 NOMI_COMPLETO = re.compile(r"CCI5|World Championship|European Championship|Nations", re.I)
 # Parole che escludono una prova (giovani cavalieri, cavalli giovani, amatori, categorie minori...)
-ESCLUSE = re.compile(r"U ?25|16-25|Young|YH|Amateur|Junior|Children|Pony|Training|Inspection|Stiftung"
-                     r"|Intermediate|Prix St|Para |CSI[1-4]\*|CDI[1-4]\*|CSIU|CDIU|CSIAm|CSIJ|CSICh|CSIP\b"
-                     r"|CDIY|CDIJ|CCI4|Curent|Current|after Dressage|after Cross", re.I)
+ESCLUSE = re.compile(r"U ?25|16-25|Young|YH|Amateur|Junior|Children|Pony|Poney|Training|Inspection|Stiftung"
+                     r"|Intermediate|Prix St|Para |CSI ?[1-4]\*|CDI ?[1-4]\*|CSIU|CDIU|CSIAm|CSIJ|CSICh|CSIP\b"
+                     r"|CSIY|CDIY|CDIJ|CCI4|Curent|Current|after Dressage|after Cross"
+                     # 0.2: nazionali, qualificazioni, categorie minori e altezze sotto 1,50 m
+                     # («National» solo come parola intera: non deve escludere «International»)
+                     r"|\bNat\.|\bNational\b|Championnat|FFE|Top 10"
+                     r"|(?<![\d.])[1-4] ?\*|1[.,][0-4]\d ?m\b", re.I)
+# 0.2: qualificazioni al Grand Prix escluse, TRANNE nei campionati (le loro prove possono chiamarsi
+# «qualification», es. le prove a squadre degli Europei e dei Mondiali)
+QUALIFICAZIONI = re.compile(r"Qualif|qualification", re.I)
+# 0.2: i numeri di prova che iniziano con N (nazionali) o P (pony) si saltano (es. Bordeaux N4A, P2)
+NUMERI_ESCLUSI = re.compile(r"^[NP]\d", re.I)
+# 0.2: il dressage si legge solo se la gara ha una categoria internazionale di dressage...
+CODICI_DRESSAGE = re.compile(r"CDI-?W|CDIO|CDI5|CH-EU-D|CH-M-D|W Final", re.I)
+# ...oppure se nel programma ci sono prove di Coppa del Mondo o Nations Cup di dressage
+PROVE_DRESSAGE_INT = re.compile(r"World Cup|CDI-?W|CDIO|CDI5|Nations Cup|Championship", re.I)
 
 
 def log(testo=""):
@@ -241,6 +269,10 @@ def prove_da_leggere(html_programma, gara):
     (numero, disciplina, testo completo, nome della prova, indirizzo della classifica)."""
     soup = BeautifulSoup(html_programma, "html.parser")
     prove, visti = [], set()
+    # 0.2: dressage ammesso? codice della gara, oppure almeno una prova di dressage internazionale
+    dressage_ok = bool(CODICI_DRESSAGE.search(gara.get("description") or "")) or any(
+        PROVE_DRESSAGE_INT.search(b.get_text(" "))
+        for b in soup.find_all("div", class_="hd_disciplin_dressage"))
     for blocco in soup.find_all("div", class_=re.compile(r"^hd_disciplin_")):
         classe = blocco.get("class")[0].replace("hd_disciplin_", "")
         disciplina = {"jumping": "Jumping", "dressage": "Dressage", "eventing": "Eventing"}.get(classe)
@@ -256,7 +288,11 @@ def prove_da_leggere(html_programma, gara):
         numero = parti[0] if parti else ""
         testo = " · ".join(p for p in parti[1:] if p)          # testo completo: serve per la scelta
         nome_prova = " · ".join(p for p in parti[1:3] if p)    # sponsor + nome: va nella colonna Prova
-        if ESCLUSE.search(testo):
+        if ESCLUSE.search(testo) or NUMERI_ESCLUSI.search(numero):
+            continue
+        if QUALIFICAZIONI.search(testo) and not re.search(r"Championship", testo, re.I):
+            continue
+        if disciplina == "Dressage" and not dressage_ok:
             continue
         if disciplina == "Jumping" and not NOMI_SALTO.search(testo):
             continue
@@ -264,7 +300,9 @@ def prove_da_leggere(html_programma, gara):
             continue
         if disciplina == "Eventing":
             # del completo si tiene solo la classifica finale (numero che finisce con S = salto, ultima prova)
-            if not (NOMI_COMPLETO.search(testo) and re.search(r"S$|Final", numero + " " + testo)):
+            # 0.2: il numero (es. «01S») si controlla da solo: nella 0.1 si controllava insieme al
+            # nome e la classifica finale di Luhmühlen non veniva trovata
+            if not (NOMI_COMPLETO.search(testo) and (numero.upper().endswith("S") or "Final" in testo)):
                 continue
         prove.append((numero, disciplina, testo, nome_prova, indirizzo))
     return prove

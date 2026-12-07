@@ -1,7 +1,15 @@
 # -*- coding: utf-8 -*-
 """
-lettori_equestrian.py  ·  versione 0.1 (07/12/2026)  ·  Progetto LA28 di Gualtiero
+lettori_equestrian.py  ·  versione 0.2 (07/12/2026)  ·  Progetto LA28 di Gualtiero
 ==================================================================================
+
+NOVITÀ DELLA 0.2 (dopo la prima prova su GitHub del 07/12/2026: 164 classifiche, 5.322 righe)
+  - Campionati (Mondiali 2026, Europei 2025): i binomi «Placed competitors» possono non avere
+    la posizione scritta (medaglie o classifica senza numeri): ora si numerano in ordine.
+  - Squadre senza posizione (es. «D1A-T Final Team Standings» dei Mondiali 2026): la posizione è
+    l'ordine della squadra nella pagina; il totale della squadra (riga «Total») va nei punteggi.
+  - I premi in denaro (es. «31.800,00 EUR») vengono tolti dalle celle dei punteggi.
+  - Gli stati scritti per esteso diventano sigle: DQ → DSQ, ELIMINATED → EL, RETIRED → RT…
 
 COSA CONTIENE
 -------------
@@ -45,7 +53,8 @@ import re
 from bs4 import BeautifulSoup, NavigableString
 
 # Parole che indicano un binomio non classificato (ritirato, eliminato...)
-STATI = {"RT", "EL", "WD", "DNS", "DNF", "RET", "DSQ", "DQ", "E", "R", "NS", "ELIM",
+# (le lettere singole «E» e «R» non si usano: sono ambigue, es. «R1» = primo giro)
+STATI = {"RT", "EL", "WD", "DNS", "DNF", "RET", "DSQ", "DQ", "NS", "ELIM",
          "RETIRED", "ELIMINATED", "WITHDRAWN", "WFR"}
 
 
@@ -64,13 +73,32 @@ def posizione_da_testo(testo):
     return int(m.group(1)) if m else None
 
 
+# Stati scritti in modi diversi dai siti → una sola sigla (le opzioni di «Stato» in Notion)
+SIGLE = {"DQ": "DSQ", "ELIMINATED": "EL", "ELIM": "EL", "RETIRED": "RT",
+         "WITHDRAWN": "WD", "WFR": "WD", "NS": "DNS"}
+
+
 def stato_da_celle(celle):
-    """Cerca nelle celle dei punteggi una parola di stato (RT, EL, WD...)."""
+    """Cerca nelle celle dei punteggi una parola di stato (RT, EL, WD...) e la riporta alla sigla."""
     for c in celle:
         for parola in re.findall(r"[A-Za-z]+", c):
             if parola.upper() in STATI:
-                return parola.upper()
+                return SIGLE.get(parola.upper(), parola.upper())
     return ""
+
+
+# Premi in denaro dentro le celle (es. «31.800,00 EUR», «EUR 400,000.00», «$15,000»)
+# Due passaggi: prima la valuta DAVANTI all'importo («EUR 400,000.00», «$15,000»), poi DOPO
+# («31.800,00 EUR»); in un solo passaggio «40.04 EUR 400,000.00» perdeva il tempo e teneva il premio.
+PREMIO_PRIMA = re.compile(r"(EUR|CHF|USD|GBP|€|\$)\s?[\d.,]+", re.I)
+PREMIO_DOPO = re.compile(r"[\d.,]+\s?(EUR|CHF|USD|GBP|€)", re.I)
+
+
+def senza_premio(testo):
+    """Toglie gli importi in denaro e le barre rimaste vuote: «0 / 2299,03 EUR» → «0»."""
+    t = PREMIO_DOPO.sub("", PREMIO_PRIMA.sub("", testo or ""))
+    t = re.sub(r"(\s*/\s*)+$", "", t)          # barra finale rimasta sola
+    return pulisci(t)
 
 
 def nuovo_binomio(**valori):
@@ -105,7 +133,7 @@ def testo_con_a_capo(cella):
     """Le celle Longines usano <br> tra penalità e tempo: li trasformo in ' / '."""
     for br in cella.find_all("br"):
         br.replace_with(" / ")
-    return pulisci(cella.get_text(" "))
+    return senza_premio(cella.get_text(" "))
 
 
 def leggi_longines(html):
@@ -123,9 +151,11 @@ def leggi_longines(html):
     risultato["colonne"] = [pulisci(th.get_text(" ")) for th in soup.find_all("th")
                             if "hd_result" in (th.get("class") or [])]
 
+    sezione = ""                 # ultimo titolo <h4> incontrato
     squadra_corrente = None      # dizionario della squadra in corso
     visti = set()                # numeri di testiera già letti (contro i doppioni)
     da_saltare = 0               # righe «copia» delle sezioni live ancora da saltare
+    ultima_posizione = 0         # per numerare i classificati senza numero (campionati)
 
     for tr in soup.find_all("tr"):
         h4 = tr.find("h4")
@@ -140,10 +170,19 @@ def leggi_longines(html):
                 squadra_corrente = None
             elif chiave not in SEZIONI_NORMALI and not chiave.startswith("total"):
                 # Un titolo che non è una sezione nota è il NOME DI UNA SQUADRA
-                squadra_corrente = {"squadra": sezione, "posizione": None, "componenti": []}
+                squadra_corrente = {"squadra": sezione, "posizione": None, "componenti": [],
+                                    "punteggi": [], "ordine": len(risultato["squadre"]) + 1}
                 risultato["squadre"].append(squadra_corrente)
             else:
                 squadra_corrente = None
+            continue
+
+        # Riga «Total» di una squadra (es. «= 235.063»): è il punteggio della squadra
+        totale = tr.find("td", class_="hd_total")
+        if totale is not None and squadra_corrente is not None:
+            celle_tot = [td for td in tr.find_all("td") if "hd_result" in (td.get("class") or [])]
+            if celle_tot:
+                squadra_corrente["punteggi"] = [testo_con_a_capo(celle_tot[-1]).replace("=", "").strip()]
             continue
 
         cella_pos = tr.find("td", class_="hd_startnr")
@@ -165,6 +204,13 @@ def leggi_longines(html):
         nome = pulisci(cavaliere.get_text(" ")) if cavaliere else ""
         nome = re.sub(r"\(LR Rank:[^)]*\)", "", nome).strip()   # tolgo «(LR Rank: 7)»
         posizione = posizione_da_testo(cella_pos.get_text())
+        # Classificati senza numero (medaglie dei campionati o classifiche senza posizione):
+        # nella sezione «Placed competitors» la posizione è il numero d'ordine.
+        if squadra_corrente is None and sezione.lower() == "placed competitors":
+            if posizione is None and not stato_da_celle(punteggi):
+                posizione = ultima_posizione + 1
+            if posizione is not None:
+                ultima_posizione = posizione
 
         if squadra_corrente is not None:
             # Nelle squadre la posizione è scritta solo sul primo binomio
@@ -189,6 +235,14 @@ def leggi_longines(html):
         risultato["binomi"].append(binomio)
         if squadra_corrente is not None:
             squadra_corrente["componenti"].append(binomio)
+
+    # Squadre senza posizione scritta: la posizione è l'ordine nella pagina
+    if risultato["squadre"] and all(s["posizione"] is None for s in risultato["squadre"]):
+        for s in risultato["squadre"]:
+            s["posizione"] = s["ordine"]
+            for c in s["componenti"]:
+                c["posizione"] = s["ordine"]
+                c["stato"] = "" if c["stato"] == "NC" else c["stato"]
     return risultato
 
 
@@ -299,7 +353,7 @@ def leggi_wst(html):
         for td in celle[5:]:
             for extra in td.find_all("div"):
                 extra.decompose()
-            punteggi.append(pulisci(td.get_text(" ")))
+            punteggi.append(senza_premio(td.get_text(" ")))
         posizione = posizione_da_testo(celle[0].get_text())
         if link is None:
             # Prova a squadre (o riga senza cavaliere): la registro come squadra
