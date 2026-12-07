@@ -1,0 +1,21 @@
+# gare_extra.csv · Progetto LA28 · agente equestrian · versione 0.1 (07/12/2026)
+# Gare NON cronometrate da Longines (quelle Longines l'agente le trova da solo nel calendario).
+# Una riga per prova. Le righe che iniziano con # sono commenti e vengono ignorate.
+# Per aggiungere una gara mancante: copiare una riga, cambiare i valori, Commit.
+# Colonne (separate da punto e virgola):
+#   fornitore  = SCG, WST o BADMINTON (i lettori disponibili)
+#   indirizzo  = pagina della classifica (per SCG e WST la pagina «result» della prova)
+#   livello    = Rolex Grand Slam, Coppa del Mondo, Nations Cup, Campionati del Mondo, Campionati Europei, CCI5*-L
+#   disciplina = Jumping, Dressage, Eventing
+#   tipo       = Individuale o Squadra
+#   torneo     = nome della gara come apparirà in Notion
+#   data       = ultimo giorno della gara (AAAA-MM-GG)
+fornitore;indirizzo;livello;disciplina;tipo;torneo;data
+SCG;https://data.chioaachen.de/en/show/2025/aachen/competition/S18/result/;Rolex Grand Slam;Jumping;Individuale;CHIO Aachen 2025 - Rolex Grand Prix;2025-07-06
+WST;https://results.worldsporttiming.com/2025/chi-de-geneve/competition/16/result;Rolex Grand Slam;Jumping;Individuale;CHI Geneva 2025 - Rolex Grand Prix;2025-12-14
+BADMINTON;https://www.badminton-horse.co.uk/final-results-2026/;CCI5*-L;Eventing;Individuale;Badminton Horse Trials 2026;2026-05-10
+# [DA VERIFICARE] indirizzi ancora da trovare:
+# SCG;<Aachen 2025 Nations Cup S8>;Nations Cup;Jumping;Squadra;CHIO Aachen 2025 - Nations Cup;2025-07-03
+# SCG;<Dutch Masters 2025 e 2026 - Rolex Grand Prix>;Rolex Grand Slam;Jumping;Individuale;The Dutch Masters 2025 - Rolex Grand Prix;
+# BADMINTON;https://www.badminton-horse.co.uk/final-results-2025/;CCI5*-L;Eventing;Individuale;Badminton Horse Trials 2025;2025-05-11
+# Spruce Meadows, Burghley, Kentucky, Maryland, Pau, Adelaide, Europei dressage Crozet 2025, Europei completo Blenheim 2025: fornitore da trovare
