@@ -1,7 +1,11 @@
 # -*- coding: utf-8 -*-
 """
-lettori_equestrian.py  ·  versione 0.2 (07/12/2026)  ·  Progetto LA28 di Gualtiero
+lettori_equestrian.py  ·  versione 0.3 (07/12/2026)  ·  Progetto LA28 di Gualtiero
 ==================================================================================
+
+NOVITÀ DELLA 0.3 (seconda prova su GitHub del 07/12/2026)
+  - Squadre senza numero (Mondiali 2026: le 3 a medaglia senza numero, poi 4, 5…): la squadra
+    senza numero ma con il totale prende la posizione della squadra precedente + 1.
 
 NOVITÀ DELLA 0.2 (dopo la prima prova su GitHub del 07/12/2026: 164 classifiche, 5.322 righe)
   - Campionati (Mondiali 2026, Europei 2025): i binomi «Placed competitors» possono non avere
@@ -236,13 +240,18 @@ def leggi_longines(html):
         if squadra_corrente is not None:
             squadra_corrente["componenti"].append(binomio)
 
-    # Squadre senza posizione scritta: la posizione è l'ordine nella pagina
-    if risultato["squadre"] and all(s["posizione"] is None for s in risultato["squadre"]):
-        for s in risultato["squadre"]:
-            s["posizione"] = s["ordine"]
+    # Squadre senza posizione scritta (0.3): ai Mondiali 2026 le 3 squadre a medaglia non hanno
+    # il numero, poi si va da 4 in su. Una squadra senza numero ma con il totale («Total») prende
+    # la posizione della squadra prima + 1; senza totale (squadra incompleta) resta non classificata.
+    precedente = 0
+    for s in risultato["squadre"]:
+        if s["posizione"] is None and s.get("punteggi"):
+            s["posizione"] = precedente + 1
             for c in s["componenti"]:
-                c["posizione"] = s["ordine"]
+                c["posizione"] = s["posizione"]
                 c["stato"] = "" if c["stato"] == "NC" else c["stato"]
+        if s["posizione"] is not None:
+            precedente = s["posizione"]
     return risultato
 
 

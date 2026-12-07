@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
 """Agente Equestrian – risultati di dressage, completo e salto (cronometristi) -> Notion (scheda 70)
 
+Versione 0.3 (07/12/2026, dopo la seconda prova su GitHub: 111 classifiche, 3.632 righe, 0 errori)
+-------------------------------------
+  - Escluse anche le prove con regolamento nazionale USA («USEF», es. Ocala «$40,000 Hampton Green
+    Farm Grand Prix»).
+  - Lettori 0.3: posizioni delle squadre a medaglia senza numero (Mondiali 2026, dressage a squadre).
+
 Versione 0.2 (07/12/2026, dopo la prima prova su GitHub: 164 classifiche, 5.322 righe, 0 errori)
 -------------------------------------
 Novità della 0.2
@@ -67,7 +73,7 @@ from lettori_equestrian import LETTORI, pulisci
 
 CARTELLA = Path(__file__).resolve().parent
 AVVIO = time.monotonic()
-VERSIONE = "0.2"
+VERSIONE = "0.3"
 
 # ====================================================================== IMPOSTAZIONI
 DATA_INIZIO = os.getenv("DATA_INIZIO", "").strip() or "2025-01-01"
@@ -129,7 +135,7 @@ ESCLUSE = re.compile(r"U ?25|16-25|Young|YH|Amateur|Junior|Children|Pony|Poney|T
                      r"|CSIY|CDIY|CDIJ|CCI4|Curent|Current|after Dressage|after Cross"
                      # 0.2: nazionali, qualificazioni, categorie minori e altezze sotto 1,50 m
                      # («National» solo come parola intera: non deve escludere «International»)
-                     r"|\bNat\.|\bNational\b|Championnat|FFE|Top 10"
+                     r"|\bNat\.|\bNational\b|Championnat|FFE|USEF|Top 10"
                      r"|(?<![\d.])[1-4] ?\*|1[.,][0-4]\d ?m\b", re.I)
 # 0.2: qualificazioni al Grand Prix escluse, TRANNE nei campionati (le loro prove possono chiamarsi
 # «qualification», es. le prove a squadre degli Europei e dei Mondiali)
