@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-lettori_equestrian.py  ·  versione 0.4 (08/12/2026)  ·  Progetto LA28 di Gualtiero
+lettori_equestrian.py  ·  versione 0.4.1 (08/12/2026)  ·  Progetto LA28 di Gualtiero
 ==================================================================================
 
 NOVITÀ DELLA 0.4 (controllo di Gualtiero sul database Notion dell'08/12/2026)
@@ -13,6 +13,8 @@ NOVITÀ DELLA 0.4 (controllo di Gualtiero sul database Notion dell'08/12/2026)
     nascoste (res_indiv); il punteggio finale non viene più cancellato insieme al premio.
   - Badminton: il punteggio finale è il TOTALE (prima veniva preso l'ultimo valore, cioè il tempo).
   - Ogni lettore può indicare il punteggio finale nel campo «finale» del binomio.
+  - 0.4.1 (prova a vuoto dell'08/12/2026): StartBox (Kentucky) dava 0 righe perché leggeva la prima
+    tabella «competitors» della pagina, che è quella dei giudici: ora prende quella con i cavalieri.
 
 NOVITÀ DELLA 0.3 (seconda prova su GitHub del 07/12/2026)
   - Squadre senza numero (Mondiali 2026: le 3 a medaglia senza numero, poi 4, 5…): la squadra
@@ -655,7 +657,9 @@ def leggi_startbox(html):
                  "colonne": ["Dressage punti", "Dressage %", "Errori", "Dressage", "Pos.",
                              "Cross ostacoli", "Cross tempo", "Dopo cross", "Pos.",
                              "Salto ostacoli", "Salto tempo", "Finale", "Pos. finale"]}
-    tabella = soup.find("table", class_="competitors")
+    # 0.4.1: nella pagina ci sono DUE tabelle «competitors»: la prima (in alto) è quella dei giudici;
+    # quella dei risultati è la tabella «competitors» che contiene le celle td#rider
+    tabella = next((t for t in soup.find_all("table", class_="competitors") if t.find("td", id="rider")), None)
     if tabella is None:
         return risultato
     # Nome della prova: la riga di titolo sopra la tabella (es. «… Three Day Event CCI5*-L»)
@@ -663,9 +667,9 @@ def leggi_startbox(html):
         risultato["prova"] = pulisci(t)
         break
     for tr in tabella.find_all("tr", class_="parent"):
-        rider = tr.find("td", id="rider")
-        if rider is None or tr.find_parent("table") is not tabella:
-            continue
+        rider = tr.find("td", id="rider", recursive=False)
+        if rider is None:
+            continue                       # righe di sezione e tabelline interne (proprietario, giudici)
         cavallo = tr.find("td", id="horse")
         celle = tr.find_all("td", recursive=False)
         testi = [pulisci(td.get_text(" ")) for td in celle]
