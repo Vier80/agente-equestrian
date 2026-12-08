@@ -1,6 +1,19 @@
 #!/usr/bin/env python3
 """Agente Equestrian – risultati di dressage, completo e salto (cronometristi) -> Notion (scheda 70)
 
+Versione 0.4 (08/12/2026, dopo il controllo di Gualtiero sul database Notion)
+-------------------------------------
+  - Nuovi cronometristi nel file gare_extra.csv: RECHENSTELLE (completo: Burghley, Luhmühlen 2026,
+    Maryland 2025, Mondiali 2026 individuale e a squadre) e STARTBOX (Kentucky).
+  - Nuove righe in gare_extra.csv: Rolex Grand Slam (Dutch Masters 2025-2026, Aquisgrana 2026,
+    Spruce Meadows 2025-2026, Ginevra 2026), Aquisgrana 2025 (dressage CDIO5* e Nations Cup di salto,
+    individuale e a squadre), Coppa del Mondo di dressage di 's-Hertogenbosch, completo 5 stelle
+    (Burghley, Pau, Badminton 2025, Kentucky 2026, Maryland 2025, Luhmühlen 2026).
+  - gare_extra.csv ha una colonna in più, facoltativa: «controllo» = testo che DEVE esserci nella
+    pagina; se manca la classifica si salta (serve per le pagine «live» riusate da una gara all'altra).
+  - Il punteggio finale lo può indicare il lettore (Badminton: il totale, non più il tempo).
+  - I due nuovi cronometristi sono contati anche nella lettura degli ID già presenti in Notion.
+
 Versione 0.3 (07/12/2026, dopo la seconda prova su GitHub: 111 classifiche, 3.632 righe, 0 errori)
 -------------------------------------
   - Escluse anche le prove con regolamento nazionale USA («USEF», es. Ocala «$40,000 Hampton Green
@@ -30,7 +43,7 @@ con la sonda 0.2 il 07/12/2026:
   - Longines Timing / Hippodata: le gare si trovano DA SOLE nel calendario JSON
         https://results.hippo-server.net/api/jsonGetCalendar.php?year=AAAA&tz=Europe%2FRome
     (Coppa del Mondo e Finali, League of Nations, Europei, Mondiali, CCI5*-L...);
-  - SCG Visual, World Sport Timing, sito di Badminton: le gare sono elencate a mano nel file
+  - SCG Visual, World Sport Timing, sito di Badminton, Rechenstelle, StartBox: le gare sono elencate a mano nel file
     gare_extra.csv (una riga per prova). Per aggiungere una gara mancante basta una riga nuova.
 La lettura delle pagine HTML è nel file lettori_equestrian.py (versione 0.1).
 
@@ -58,6 +71,7 @@ Uso
 """
 import csv
 import os
+from html import unescape
 import re
 import sys
 import time
@@ -73,7 +87,7 @@ from lettori_equestrian import LETTORI, pulisci
 
 CARTELLA = Path(__file__).resolve().parent
 AVVIO = time.monotonic()
-VERSIONE = "0.3"
+VERSIONE = "0.4"
 
 # ====================================================================== IMPOSTAZIONI
 DATA_INIZIO = os.getenv("DATA_INIZIO", "").strip() or "2025-01-01"
@@ -171,7 +185,7 @@ pagine_salvate = 0
 def pagina_intera(testo, fornitore):
     """True se la pagina sembra arrivata per intero (lezione della sonda 0.2):
     le pagine Longines finiscono con la data di aggiornamento «gg.mm.aaaa - hh:mm:ss»,
-    le altre contengono </html> (Badminton ha un commento DOPO </html>)."""
+    le altre contengono </html> (Badminton ha un commento DOPO </html>, StartBox spazi e tabulazioni)."""
     coda = testo[-600:]
     if fornitore == "LONGINES":
         return bool(re.search(r"\d{2}\.\d{2}\.\d{4} - \d{2}:\d{2}:\d{2}", coda)) or "</html>" in testo.lower()
@@ -321,8 +335,11 @@ def chiave(testo):
     return re.sub(r"\s+", " ", t).strip().lower()
 
 
-def punteggio_finale(punteggi):
-    """L'ultimo valore non vuoto (dressage: %, completo: totale, salto: ultimo tempo o penalità)."""
+def punteggio_finale(punteggi, finale=""):
+    """Il punteggio indicato dal lettore (0.4) oppure l'ultimo valore non vuoto
+    (dressage: %, completo: totale, salto: ultimo tempo o penalità)."""
+    if finale:
+        return finale.replace("=", "").strip()
     for p in reversed(punteggi):
         p = p.replace("=", "").strip()
         if p:
@@ -339,13 +356,13 @@ def righe_da_classifica(r, base, uid_base):
             membri = " / ".join(
                 f"{c['cavaliere']} ({c['cavallo']}: {' · '.join(x for x in c['punteggi'] if x)})"
                 for c in s.get("componenti", []))
-            noc = next((c["noc"] for c in s.get("componenti", []) if c["noc"]), "")
+            noc = s.get("_noc") or next((c["noc"] for c in s.get("componenti", []) if c["noc"]), "")
             righe.append({**base, "Tipo": "Squadra",
                           "Riga": f"{s['squadra']} (squadra)", "Cavaliere": s["squadra"], "NOC": noc,
                           "ID FEI": "", "Cavallo": "", "ID cavallo": "", "Componenti": membri,
                           "Posizione": s.get("posizione"),
                           "Stato": "" if s.get("posizione") else "NC",
-                          "Punteggio": punteggio_finale(s.get("punteggi", [])),
+                          "Punteggio": punteggio_finale(s.get("punteggi", []), s.get("finale", "")),
                           "Dettaglio": " · ".join(s.get("punteggi", [])),
                           "ID univoco": f"{uid_base}|SQUADRA|{chiave(s['squadra'])}"})
         return righe
@@ -357,7 +374,7 @@ def righe_da_classifica(r, base, uid_base):
                       "NOC": b["noc"], "ID FEI": b["id_fei"], "Cavallo": b["cavallo"],
                       "ID cavallo": b["id_cavallo"], "Componenti": "",
                       "Posizione": b["posizione"], "Stato": b["stato"],
-                      "Punteggio": "" if b["stato"] else punteggio_finale(b["punteggi"]),
+                      "Punteggio": "" if b["stato"] else punteggio_finale(b["punteggi"], b.get("finale", "")),
                       "Dettaglio": " · ".join(b["punteggi"]),
                       "ID univoco": f"{uid_base}|{chi}|{cosa}"})
     return righe
@@ -396,9 +413,9 @@ LIMITE_NOTION = 10000   # una ricerca dell'API Notion restituisce al massimo 10.
 
 def id_gia_presenti():
     """Tutti gli 'ID univoco' già in Notion, letti Cronometrista per Cronometrista e Disciplina per
-    Disciplina (12 ricerche) per stare lontani dal limite delle 10.000 righe."""
+    Disciplina (18 ricerche) per stare lontani dal limite delle 10.000 righe."""
     ids = set()
-    for crono in ("Longines", "SCG", "WST", "Badminton"):
+    for crono in NOMI_CRONO.values():          # 0.4: anche Rechenstelle e StartBox
         for disc in ("Dressage", "Eventing", "Jumping"):
             n, cursore = 0, None
             while True:
@@ -431,7 +448,9 @@ def scelta(v):
     return {"select": {"name": str(v).replace(",", " ")[:100]} if v else None}
 
 
-NOMI_CRONO = {"LONGINES": "Longines", "SCG": "SCG", "WST": "WST", "BADMINTON": "Badminton"}
+# Nome del cronometrista nel campo «Cronometrista» di Notion (0.4: Rechenstelle e StartBox, nuove opzioni)
+NOMI_CRONO = {"LONGINES": "Longines", "SCG": "SCG", "WST": "WST", "BADMINTON": "Badminton",
+              "RECHENSTELLE": "Rechenstelle", "STARTBOX": "StartBox"}
 
 
 def crea_riga(r):
@@ -526,6 +545,11 @@ def esegui():
         base = {"Cronometrista": fornitore, "Torneo": r.get("torneo", ""), "Disciplina": r.get("disciplina", ""),
                 "Livello": r.get("livello", ""), "Data": r.get("data", ""), "Fonte": r["indirizzo"], "Prova": ""}
         uid = f"{fornitore[:3]}|{re.sub(r'^https?://', '', r['indirizzo']).rstrip('/')}"
+        if r.get("controllo"):
+            # 0.4: le pagine «live» (stesso indirizzo per gare diverse) hanno nell'ID anche il controllo,
+            # così l'edizione dell'anno dopo non viene scambiata per righe già scritte
+            uid += f"|{chiave(r['controllo'])}"
+        base["_controllo"] = r.get("controllo", "")         # 0.4: testo che deve esserci nella pagina
         da_leggere.append((fornitore, r["indirizzo"], base, uid))
     log(f"\nClassifiche da leggere: {len(da_leggere)}{' · filtro SOLO_GARA: ' + SOLO_GARA if SOLO_GARA else ''}\n")
 
@@ -535,6 +559,13 @@ def esegui():
         html = scarica(indirizzo, fornitore)
         if html is None:
             errori += 1
+            continue
+        controllo = base.pop("_controllo", "")
+        # (il confronto si fa sul testo con le entità HTML tradotte: «Luhm&uuml;hlen» → «Luhmühlen»)
+        if controllo and controllo.lower() not in unescape(html).lower():
+            # 0.4: pagina «live» che ora mostra un'altra gara (o non ancora pubblicata): la salto
+            log(f"  · {base['Torneo']}: nella pagina manca «{controllo}», classifica saltata ({indirizzo})")
+            vuote.append(f"{base['Torneo']} · controllo «{controllo}» non trovato")
             continue
         risultato = LETTORI[fornitore](html)
         if not base["Prova"]:

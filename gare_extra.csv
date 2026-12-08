@@ -1,21 +1,58 @@
-# gare_extra.csv · Progetto LA28 · agente equestrian · versione 0.1 (07/12/2026)
+# gare_extra.csv · Progetto LA28 · agente equestrian · versione 0.2 (08/12/2026)
 # Gare NON cronometrate da Longines (quelle Longines l'agente le trova da solo nel calendario).
 # Una riga per prova. Le righe che iniziano con # sono commenti e vengono ignorate.
 # Per aggiungere una gara mancante: copiare una riga, cambiare i valori, Commit.
 # Colonne (separate da punto e virgola):
-#   fornitore  = SCG, WST o BADMINTON (i lettori disponibili)
+#   fornitore  = SCG, WST, BADMINTON, RECHENSTELLE o STARTBOX (i lettori disponibili)
 #   indirizzo  = pagina della classifica (per SCG e WST la pagina «result» della prova)
-#   livello    = Rolex Grand Slam, Coppa del Mondo, Nations Cup, Campionati del Mondo, Campionati Europei, CCI5*-L
+#   livello    = Rolex Grand Slam, Coppa del Mondo, Nations Cup, Grand Prix 5*, Campionati del Mondo,
+#                Campionati Europei, CCI5*-L
 #   disciplina = Jumping, Dressage, Eventing
-#   tipo       = Individuale o Squadra
+#   tipo       = Individuale o Squadra (promemoria: lo decide la pagina letta)
 #   torneo     = nome della gara come apparirà in Notion
-#   data       = ultimo giorno della gara (AAAA-MM-GG)
-fornitore;indirizzo;livello;disciplina;tipo;torneo;data
-SCG;https://data.chioaachen.de/en/show/2025/aachen/competition/S18/result/;Rolex Grand Slam;Jumping;Individuale;CHIO Aachen 2025 - Rolex Grand Prix;2025-07-06
-WST;https://results.worldsporttiming.com/2025/chi-de-geneve/competition/16/result;Rolex Grand Slam;Jumping;Individuale;CHI Geneva 2025 - Rolex Grand Prix;2025-12-14
-BADMINTON;https://www.badminton-horse.co.uk/final-results-2026/;CCI5*-L;Eventing;Individuale;Badminton Horse Trials 2026;2026-05-10
-# [DA VERIFICARE] indirizzi ancora da trovare:
-# SCG;<Aachen 2025 Nations Cup S8>;Nations Cup;Jumping;Squadra;CHIO Aachen 2025 - Nations Cup;2025-07-03
-# SCG;<Dutch Masters 2025 e 2026 - Rolex Grand Prix>;Rolex Grand Slam;Jumping;Individuale;The Dutch Masters 2025 - Rolex Grand Prix;
-# BADMINTON;https://www.badminton-horse.co.uk/final-results-2025/;CCI5*-L;Eventing;Individuale;Badminton Horse Trials 2025;2025-05-11
-# Spruce Meadows, Burghley, Kentucky, Maryland, Pau, Adelaide, Europei dressage Crozet 2025, Europei completo Blenheim 2025: fornitore da trovare
+#   data       = ultimo giorno della prova (AAAA-MM-GG)
+#   controllo  = (facoltativo, 0.2) testo che DEVE esserci nella pagina, altrimenti la classifica si salta.
+#                Serve per le pagine «live» che il cronometrista riusa per la gara successiva.
+fornitore;indirizzo;livello;disciplina;tipo;torneo;data;controllo
+#
+# ===== ROLEX GRAND SLAM (solo il Rolex Grand Prix) =====
+SCG;https://result.scgvisual.com/en/show/2025/s-hertogenbosch/competition/J08/result/;Rolex Grand Slam;Jumping;Individuale;The Dutch Masters 2025 - Rolex Grand Prix;2025-03-16;
+SCG;https://result.scgvisual.com/en/show/2026/den-bosch/competition/J08/result/;Rolex Grand Slam;Jumping;Individuale;The Dutch Masters 2026 - Rolex Grand Prix;2026-03-15;
+SCG;https://data.chioaachen.de/en/show/2025/aachen/competition/S18/result/;Rolex Grand Slam;Jumping;Individuale;CHIO Aachen 2025 - Rolex Grand Prix;2025-07-06;
+SCG;https://data.chioaachen.de/en/show/2026/aachen/competition/S6/result/;Rolex Grand Slam;Jumping;Individuale;CHIO Aachen 2026 - Rolex Grand Prix;2026-05-24;
+WST;https://results.worldsporttiming.com/2025/spruce-meadows-masters/competition/825/result;Rolex Grand Slam;Jumping;Individuale;Spruce Meadows Masters 2025 - CPKC International;2025-09-07;
+WST;https://results.worldsporttiming.com/2026/spruce-meadows-masters/competition/825/result;Rolex Grand Slam;Jumping;Individuale;Spruce Meadows Masters 2026 - CPKC International;2026-09-13;
+WST;https://results.worldsporttiming.com/2025/chi-de-geneve/competition/16/result;Rolex Grand Slam;Jumping;Individuale;CHI Geneva 2025 - Rolex Grand Prix;2025-12-14;
+WST;https://results.worldsporttiming.com/2026/chi-de-geneve/competition/20/result;Rolex Grand Slam;Jumping;Individuale;CHI Geneva 2026 - Rolex Grand Prix;2026-12-13;
+#
+# ===== CHIO AQUISGRANA 2025: Nations Cup di salto e dressage CDIO5* =====
+SCG;https://data.chioaachen.de/en/show/2025/aachen/competition/S8/result/;Nations Cup;Jumping;Individuale;CHIO Aachen 2025 - Nations Cup;2025-07-03;
+SCG;https://data.chioaachen.de/show/35/event/249/championship/nation-cup/standing/;Nations Cup;Jumping;Squadra;CHIO Aachen 2025 - Nations Cup;2025-07-03;
+SCG;https://data.chioaachen.de/en/show/2025/aachen/competition/D3/result/;Nations Cup;Dressage;Individuale;CHIO Aachen 2025 - Dressage CDIO5*;2025-07-03;
+SCG;https://data.chioaachen.de/en/show/2025/aachen/competition/D6/result/;Grand Prix 5*;Dressage;Individuale;CHIO Aachen 2025 - Dressage CDIO5*;2025-07-05;
+SCG;https://data.chioaachen.de/en/show/2025/aachen/competition/D11/result/;Grand Prix 5*;Dressage;Individuale;CHIO Aachen 2025 - Dressage CDIO5*;2025-07-06;
+#
+# ===== COPPA DEL MONDO DI DRESSAGE non Longines ('s-Hertogenbosch, The Dutch Masters) =====
+SCG;https://result.scgvisual.com/en/show/2025/s-hertogenbosch/competition/D05/result/;Coppa del Mondo;Dressage;Individuale;The Dutch Masters 2025 - Dressage World Cup;2025-03-14;
+SCG;https://result.scgvisual.com/en/show/2025/s-hertogenbosch/competition/D06/result/;Coppa del Mondo;Dressage;Individuale;The Dutch Masters 2025 - Dressage World Cup;2025-03-15;
+SCG;https://result.scgvisual.com/en/show/2026/den-bosch/competition/D04/result/;Coppa del Mondo;Dressage;Individuale;The Dutch Masters 2026 - Dressage World Cup;2026-03-13;
+SCG;https://result.scgvisual.com/en/show/2026/den-bosch/competition/D06/result/;Coppa del Mondo;Dressage;Individuale;The Dutch Masters 2026 - Dressage World Cup;2026-03-14;
+#
+# ===== COMPLETO: CCI5*-L e Mondiali 2026 (Luhmühlen 2025 è già Longines) =====
+STARTBOX;https://realtime5.startboxscoring.com/;CCI5*-L;Eventing;Individuale;Kentucky Three-Day Event 2026;2026-04-26;defender20265
+BADMINTON;https://www.badminton-horse.co.uk/final-results-2025/;CCI5*-L;Eventing;Individuale;Badminton Horse Trials 2025;2025-05-11;
+BADMINTON;https://www.badminton-horse.co.uk/final-results-2026/;CCI5*-L;Eventing;Individuale;Badminton Horse Trials 2026;2026-05-10;
+RECHENSTELLE;https://live.rechenstelle.de/2026/luhmuehlen_tgl/leaderboard02.html;CCI5*-L;Eventing;Individuale;Longines Luhmühlen Horse Trials 2026;2026-06-21;Luhmühlen 2026
+RECHENSTELLE;https://live.rechenstelle.de/2026/aachen/leaderboard01.html;Campionati del Mondo;Eventing;Individuale;FEI World Championships Aachen 2026;2026-08-16;Eventing World Championship
+RECHENSTELLE;https://live.rechenstelle.de/2026/aachen/nationcup01.html;Campionati del Mondo;Eventing;Squadra;FEI World Championships Aachen 2026;2026-08-16;Eventing World Championship
+RECHENSTELLE;https://live.rechenstelle.de/2025/burghley/leaderboard01.html;CCI5*-L;Eventing;Individuale;Burghley Horse Trials 2025;2025-09-07;Burghley 2025
+RECHENSTELLE;https://live.rechenstelle.de/2026/burghley/leaderboard01.html;CCI5*-L;Eventing;Individuale;Burghley Horse Trials 2026;2026-09-06;Burghley 2026
+RECHENSTELLE;https://live.rechenstelle.de/2025/maryland/leaderboard01.html;CCI5*-L;Eventing;Individuale;Maryland 5 Star 2025;2025-10-19;Elkton MD 2025
+WST;https://results.worldsporttiming.com/2025/les-5-etoiles-de-pau/competition/SJ/result;CCI5*-L;Eventing;Individuale;Les 5 Etoiles de Pau 2025;2025-10-26;
+WST;https://results.worldsporttiming.com/2026/les-5-etoiles-de-pau/competition/SJ/result;CCI5*-L;Eventing;Individuale;Les 5 Etoiles de Pau 2026;2026-10-25;
+#
+# ===== [DA VERIFICARE] ancora senza una pagina HTML leggibile =====
+# Kentucky 2025 (StartBox ha solo la pagina live dell'ultima edizione), Adelaide 2025 e 2026,
+# Europei completo Blenheim 2025 (solo PDF), Spruce Meadows Nations Cup (solo PDF),
+# Mondiali 2026 salto a squadre e classifica finale individuale (solo PDF Longines),
+# Aquisgrana 2025 dressage a squadre (solo PDF), Europei dressage Crozet 2025. Maryland 2026: annullato.

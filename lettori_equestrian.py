@@ -1,7 +1,18 @@
 # -*- coding: utf-8 -*-
 """
-lettori_equestrian.py  ·  versione 0.3 (07/12/2026)  ·  Progetto LA28 di Gualtiero
+lettori_equestrian.py  ·  versione 0.4 (08/12/2026)  ·  Progetto LA28 di Gualtiero
 ==================================================================================
+
+NOVITÀ DELLA 0.4 (controllo di Gualtiero sul database Notion dell'08/12/2026)
+  - Nuovo lettore RECHENSTELLE (live.rechenstelle.de): classifiche del completo di Burghley,
+    Luhmühlen 2026, Maryland 2025 e dei Mondiali 2026 (individuale E a squadre).
+  - Nuovo lettore STARTBOX (realtime5.startboxscoring.com): completo di Kentucky.
+  - SCG: nel dressage il cavallo è nella riga SOTTO quella del cavaliere (prima restava vuoto);
+    letta anche la classifica a squadre della Nations Cup di Aquisgrana (pagina «standing»).
+  - WST: letti anche i cavalieri senza link FEI (completo di Pau); saltate le righe di dettaglio
+    nascoste (res_indiv); il punteggio finale non viene più cancellato insieme al premio.
+  - Badminton: il punteggio finale è il TOTALE (prima veniva preso l'ultimo valore, cioè il tempo).
+  - Ogni lettore può indicare il punteggio finale nel campo «finale» del binomio.
 
 NOVITÀ DELLA 0.3 (seconda prova su GitHub del 07/12/2026)
   - Squadre senza numero (Mondiali 2026: le 3 a medaglia senza numero, poi 4, 5…): la squadra
@@ -27,6 +38,8 @@ Fornitori (verificati il 07/12/2026, sonda 0.2 da GitHub: tutti rispondono):
   - leggi_scg()        → SCG Visual (data.chioaachen.de, result.scgvisual.com)
   - leggi_wst()        → World Sport Timing (results.worldsporttiming.com)
   - leggi_badminton()  → sito di Badminton (badminton-horse.co.uk)
+  - leggi_rechenstelle() → Rechenstelle (live.rechenstelle.de), completo (0.4)
+  - leggi_startbox()   → StartBox Scoring (realtime5.startboxscoring.com), completo (0.4)
 
 FORMA DEL RISULTATO (uguale per tutti)
 --------------------------------------
@@ -49,6 +62,7 @@ Ogni binomio:
     "id_cavallo": "106DX29",
     "punteggi": ["0", "0", "50.29"],   # le celle dei punteggi, in ordine
     "squadra": "",         # nome della squadra (prove a squadre)
+    "finale": "",          # punteggio finale, se il lettore sa qual è (0.4); vuoto = l'ultimo valore
   }
 """
 
@@ -108,7 +122,8 @@ def senza_premio(testo):
 def nuovo_binomio(**valori):
     """Crea un binomio con tutti i campi, anche quelli vuoti."""
     base = {"posizione": None, "stato": "", "cavaliere": "", "id_fei": "",
-            "noc": "", "cavallo": "", "id_cavallo": "", "punteggi": [], "squadra": ""}
+            "noc": "", "cavallo": "", "id_cavallo": "", "punteggi": [], "squadra": "",
+            "finale": ""}
     base.update(valori)
     if base["posizione"] is None and not base["stato"]:
         base["stato"] = stato_da_celle(base["punteggi"]) or "NC"   # NC = non classificato
@@ -263,6 +278,58 @@ def leggi_longines(html):
 # per binomio: td.c-rk (posizione), numero, td.c-r (cavaliere: nome in
 # .col-xs-10, nazione in .flag-txt), td.c-h (cavallo, razza in span.breed),
 # td.c-p (premio), poi i punteggi.
+# 0.4 · DRESSAGE: ogni binomio occupa DUE righe; nella prima ci sono posizione,
+# cavaliere, voti dei giudici e percentuale, il cavallo (td.c-h) è nella seconda.
+# 0.4 · SQUADRE (Nations Cup di Aquisgrana): pagina
+# <sito>/show/<n>/event/<n>/championship/nation-cup/standing/ — una tabella senza
+# classe con la riga della squadra (posizione in <strong>, «Team Germany», .flag-txt,
+# punteggi dei giri, totale) e sotto le righe dei componenti (class «members…»).
+
+def nome_cavallo_scg(cella):
+    """Il nome del cavallo è il primo pezzo di testo «nudo» della cella td.c-h."""
+    for pezzo in cella.contents:
+        if isinstance(pezzo, NavigableString) and pulisci(pezzo):
+            return pulisci(pezzo)
+    return ""
+
+
+def leggi_scg_squadre(soup, risultato):
+    """Classifica a squadre SCG (pagina «standing»)."""
+    tabella = soup.find("table")
+    if tabella is None:
+        return risultato
+    intestazioni = [pulisci(c.get_text(" ")) for c in tabella.find("tr").find_all(["th", "td"])]
+    risultato["colonne"] = intestazioni[2:]
+    squadra = None
+    for tr in tabella.find_all("tr")[1:]:
+        classi = " ".join(tr.get("class") or [])
+        celle = tr.find_all("td", recursive=False)
+        if "members" in classi:
+            if squadra is None:
+                continue
+            # Riga di un componente: [cella vuota (solo nel primo)], nome, giro 1, giro 2, spareggio, [vuota]
+            testi = [pulisci(td.get_text(" ")) for td in celle if not td.get("rowspan")]
+            if not testi or not testi[0]:
+                continue
+            squadra["componenti"].append(nuovo_binomio(
+                posizione=squadra["posizione"], cavaliere=testi[0], noc=squadra.get("_noc", ""),
+                punteggi=testi[1:], squadra=squadra["squadra"]))
+            continue
+        if len(celle) < 3 or tr.find("a") is None:
+            continue
+        noc = tr.find(class_="flag-txt")
+        squadra = {"squadra": pulisci(tr.find("a").get_text(" ")).replace("Team ", "", 1),
+                   "posizione": posizione_da_testo(celle[0].get_text()),
+                   "componenti": [], "_noc": pulisci(noc.get_text()) if noc else "",
+                   "punteggi": [pulisci(td.get_text(" ")) for td in celle[2:]],
+                   "ordine": len(risultato["squadre"]) + 1}
+        risultato["squadre"].append(squadra)
+    for s_ in risultato["squadre"]:
+        for c in s_["componenti"]:
+            if c["stato"] == "NC" and s_["posizione"] is not None:
+                c["stato"] = ""
+    return risultato
+
 
 def leggi_scg(html):
     soup = BeautifulSoup(html, "html.parser")
@@ -278,8 +345,10 @@ def leggi_scg(html):
 
     tabella = soup.find("table", class_="results")
     if tabella is None:
-        return risultato
-    righe = tabella.find_all("tr")
+        # 0.4: pagina della classifica a squadre (nessuna tabella «results»)
+        return leggi_scg_squadre(soup, risultato)
+    # Solo le righe della tabella principale (nel dressage ci sono tabelline dentro le celle)
+    righe = [tr for tr in tabella.find_all("tr") if tr.find_parent("table") is tabella]
     intestazioni = [pulisci(c.get_text(" ")) for c in righe[0].find_all(["th", "td"])] if righe else []
     # Le colonne dei punteggi sono quelle dopo il premio (c-p)
     try:
@@ -289,22 +358,29 @@ def leggi_scg(html):
         inizio = 5
     risultato["colonne"] = intestazioni[inizio:]
 
-    for tr in righe[1:]:
+    for i, tr in enumerate(righe[1:], start=1):
         celle = tr.find_all("td", recursive=False)
         cella_rider = tr.find("td", class_="c-r")
         if cella_rider is None or len(celle) <= inizio:
             continue
+        # Nella riga del cavaliere le celle prima del premio sono: posizione, numero,
+        # cavaliere, [cavallo]; la posizione del premio cambia tra salto e dressage
+        try:
+            dopo_premio = next(j for j, td in enumerate(celle) if "c-p" in (td.get("class") or [])) + 1
+        except StopIteration:
+            dopo_premio = inizio
         nome = cella_rider.find(class_=re.compile(r"col-xs-10"))
         noc = cella_rider.find(class_="flag-txt")
         cella_cavallo = tr.find("td", class_="c-h")
-        cavallo = ""
-        if cella_cavallo is not None:
-            # Il nome del cavallo è il primo pezzo di testo «nudo» della cella
-            for pezzo in cella_cavallo.contents:
-                if isinstance(pezzo, NavigableString) and pulisci(pezzo):
-                    cavallo = pulisci(pezzo)
-                    break
-        punteggi = [pulisci(td.get_text(" ")) for td in celle[inizio:]]
+        if cella_cavallo is None and i + 1 < len(righe):
+            # 0.4 · dressage: il cavallo è nella riga successiva
+            cella_cavallo = righe[i + 1].find("td", class_="c-h")
+        cavallo = nome_cavallo_scg(cella_cavallo) if cella_cavallo is not None else ""
+        punteggi = []
+        for td in celle[dopo_premio:]:
+            for br in td.find_all("br"):
+                br.replace_with(" ")
+            punteggi.append(pulisci(td.get_text(" ")))
         risultato["binomi"].append(nuovo_binomio(
             posizione=posizione_da_testo(tr.find("td", class_="c-rk").get_text()
                                          if tr.find("td", class_="c-rk") else ""),
@@ -317,7 +393,7 @@ def leggi_scg(html):
 
 
 # ---------------------------------------------------------------------------
-# 3. WORLD SPORT TIMING (CHI Ginevra, gare francesi)
+# 3. WORLD SPORT TIMING (CHI Ginevra, Spruce Meadows, Pau, gare francesi)
 # ---------------------------------------------------------------------------
 # Pagina: results.worldsporttiming.com/<anno>/<gara>/competition/<n>/result
 # Righe <tr class="line_odd|line_even">: td.table-rk (posizione),
@@ -325,27 +401,37 @@ def leggi_scg(html):
 # span.horse (cavallo), div.flag-XXX (nazione), poi i punteggi
 # (td.table-round, td.table-jump-off, td.table-time...).
 # Nelle prove a squadre la cella del cavaliere contiene solo «Equipe 8 TEAM ...».
+# 0.4 · Completo (Pau): il cavaliere NON ha il link FEI (solo il nome dentro div.rider);
+# sotto ogni riga c'è una riga nascosta di dettaglio (class «collapse res_indiv»)
+# da saltare; il punteggio finale è dentro un <div class="font-weight-bold"> e il premio
+# in <div class="… infos …">: si tolgono solo i div «infos» e «play_video».
 
 def leggi_wst(html):
     soup = BeautifulSoup(html, "html.parser")
     risultato = {"prova": "", "numero": "", "colonne": [], "binomi": [], "squadre": []}
 
-    # Titolo, es. «16 - ROLEX GRAND PRIX – PART OF THE ROLEX GRAND SLAM...»
+    # Titolo, es. «16 - ROLEX GRAND PRIX – PART OF THE ROLEX GRAND SLAM...» oppure «Show Jumping»
     for tag in soup.find_all(["h1", "h2", "h3", "h4"]):
         testo = pulisci(tag.get_text(" "))
         m = re.match(r"^([A-Z]?\d+)\s*-\s*(.+)$", testo)
         if m:
             risultato["numero"], risultato["prova"] = m.group(1), m.group(2)
             break
+    if not risultato["prova"]:
+        titoli = [pulisci(t.get_text(" ")) for t in soup.find_all(["h1", "h2", "h3", "h4"])]
+        risultato["prova"] = " - ".join(t for t in titoli[:2] if t)
 
     tabella = soup.find("table")
     if tabella is None:
         return risultato
     prima = tabella.find("tr")
     intestazioni = [pulisci(c.get_text(" ")) for c in prima.find_all(["th", "td"])] if prima else []
-    risultato["colonne"] = intestazioni[5:]
+    risultato["colonne"] = intestazioni[4:]
 
     for tr in tabella.find_all("tr", class_=re.compile(r"line_(odd|even)")):
+        classi = tr.get("class") or []
+        if "res_indiv" in classi or "collapse" in classi:
+            continue                                  # riga nascosta di dettaglio (0.4)
         celle = tr.find_all("td", recursive=False)
         if len(celle) < 5:
             continue
@@ -357,24 +443,37 @@ def leggi_wst(html):
         if bandiera is not None:
             m = re.search(r"flag-([A-Z]{3})", " ".join(bandiera.get("class")))
             noc = m.group(1) if m else ""
-        # Punteggi: dalla 6ª cella in poi, senza il premio (in div.gris)
+        # Punteggi: le celle dopo il cavaliere, tranne quelle con la bandiera o il cavallo
         punteggi = []
-        for td in celle[5:]:
+        for td in celle[3:]:
+            if td.find(class_=re.compile(r"\bflag\b")) or td.find("span", class_="horse"):
+                continue
             for extra in td.find_all("div"):
-                extra.decompose()
+                classi_div = " ".join(extra.get("class") or [])
+                if "infos" in classi_div or "play_video" in classi_div or "gris" in classi_div:
+                    extra.decompose()                  # premio in denaro, icone video
+            for br in td.find_all("br"):
+                br.replace_with(" ")
             punteggi.append(senza_premio(td.get_text(" ")))
         posizione = posizione_da_testo(celle[0].get_text())
-        if link is None:
-            # Prova a squadre (o riga senza cavaliere): la registro come squadra
+        if link is None and rider is None:
+            # Prova a squadre (riga senza cavaliere): la registro come squadra
             nome_squadra = pulisci(celle[2].get_text(" "))
             risultato["squadre"].append({"squadra": nome_squadra, "posizione": posizione,
                                          "componenti": [], "punteggi": punteggi})
             continue
-        m = re.search(r"/rider/(\d+)", link["href"])
+        if link is not None:
+            m = re.search(r"/rider/(\d+)", link["href"])
+            nome, id_fei = pulisci(link.get_text(" ")), (m.group(1) if m else "")
+        else:
+            # 0.4 · cavaliere senza link: il nome è il testo di div.rider senza gli span «infos»
+            for span in rider.find_all("span"):
+                span.decompose()
+            nome, id_fei = pulisci(rider.get_text(" ")), ""
         risultato["binomi"].append(nuovo_binomio(
             posizione=posizione,
-            cavaliere=pulisci(link.get_text(" ")),
-            id_fei=m.group(1) if m else "",
+            cavaliere=nome,
+            id_fei=id_fei,
             noc=noc,
             cavallo=pulisci(cavallo.get_text(" ")) if cavallo else "",
             punteggi=punteggi,
@@ -423,11 +522,167 @@ def leggi_badminton(html):
                     valore(tr, "xc", "pens"), valore(tr, "showjump", "jump"),
                     valore(tr, "showjump", "time")]
         risultato["binomi"].append(nuovo_binomio(
+            finale=punteggi[0],                       # 0.4: il punteggio finale è il totale
             posizione=posizione_da_testo(valore(tr, "total", "place")),
             cavaliere=pulisci(nome.get_text(" ")) if nome else "",
             noc=(svg.get("title") or "").upper() if svg is not None else "",
             cavallo=nome_cavallo,
             punteggi=punteggi,
+        ))
+    return risultato
+
+
+# ---------------------------------------------------------------------------
+# 5. RECHENSTELLE (completo: Burghley, Luhmühlen 2026, Maryland, Mondiali 2026) · 0.4
+# ---------------------------------------------------------------------------
+# Classifica individuale: live.rechenstelle.de/<anno>/<gara>/leaderboard<NN>.html
+#   righe <tr class="parent0|parent1"> (una per binomio): posizione («1.» o vuota),
+#   numero, td.riderCell (span.riderName), bandiera (<img alt="GBR">), td.horseCell
+#   (span.horseName), dressage (punti, %, punteggio, posizione), cross (penalità
+#   ostacoli, tempo, punteggio, posizione), salto (penalità, tempo), td.borderCell = finale.
+#   Sotto ogni riga c'è una riga di dettaglio («child-id…») con i voti dei giudici: si salta.
+#   I non classificati hanno nella cella finale (o di una fase) «EL SJ», «RT XC», «NAbSJ»…
+# Classifica a squadre: live.rechenstelle.de/<anno>/<gara>/nationcup<NN>.html
+#   riga della squadra <tr class="parent…"> con td.ranking («1.»), bandiera, nome in <b>,
+#   punteggi dopo dressage / cross / salto, td.totals = totale; sotto, le righe dei componenti
+#   «child-id…» (numero, cavaliere, cavallo, punteggi; <s> = punteggio scartato).
+# I decimali hanno la virgola («22,4»): li scrivo con il punto, come gli altri siti.
+
+def decimali_col_punto(testo):
+    """'22,4' → '22.4' (solo i numeri: le parole restano come sono)."""
+    return re.sub(r"(\d),(\d)", r"\1.\2", testo or "")
+
+
+def stato_rechenstelle(testi):
+    """Stato di un binomio non classificato: «EL SJ» → EL, «RT XC» → RT,
+    «NAbSJ» (non ammesso al salto dopo la visita veterinaria) → WD."""
+    for t in testi:
+        if re.search(r"\bNAb", t):
+            return "WD"
+    return stato_da_celle(testi)
+
+
+def leggi_rechenstelle(html):
+    soup = BeautifulSoup(html, "html.parser")
+    risultato = {"prova": "", "numero": "", "colonne": [], "binomi": [], "squadre": []}
+    titolo = soup.find("title")
+    if titolo:
+        # «LeaderBoard · Burghley 2025 · Defender Burghley CCI5*-L» → ultima parte
+        risultato["prova"] = pulisci(titolo.get_text()).split("·")[-1].strip()
+
+    righe = soup.find_all("tr", class_=re.compile(r"^parent"))
+    squadre = soup.find("td", class_="ranking") is not None or soup.find("td", class_="totals") is not None
+
+    if squadre:
+        risultato["prova"] = (risultato["prova"] + " - Team").strip(" -")
+        risultato["colonne"] = ["Dopo dressage", "Pos.", "Dopo cross", "Pos.", "Totale", "Pos."]
+        for tr in righe:
+            celle = tr.find_all("td", recursive=False)
+            if len(celle) < 6:
+                continue
+            immagine = tr.find("img")
+            testi = [decimali_col_punto(pulisci(td.get_text(" "))) for td in celle]
+            totale = tr.find("td", class_="totals")
+            # celle: 0 posizione, 1 bandiera, 2 nome della nazione (maiuscolo → «Great Britain»)
+            squadra = {"squadra": pulisci(celle[2].get_text(" ")).title(),
+                       "posizione": posizione_da_testo(celle[0].get_text()),
+                       "componenti": [], "ordine": len(risultato["squadre"]) + 1,
+                       "punteggi": testi[3:], "_noc": (immagine.get("alt") or "").upper() if immagine else ""}
+            if totale is not None:
+                squadra["finale"] = decimali_col_punto(pulisci(totale.get_text(" ")))
+            # Componenti: le righe «child-id<…>» con lo stesso id della squadra
+            ident = tr.get("id") or ""
+            for figlio in soup.find_all("tr", class_=f"child-{ident}") if ident else []:
+                c = figlio.find_all("td", recursive=False)
+                if len(c) < 4:
+                    continue
+                valori = [decimali_col_punto(pulisci(td.get_text(" "))) for td in c[4:]]
+                scartato = figlio.find("s") is not None
+                squadra["componenti"].append(nuovo_binomio(
+                    posizione=squadra["posizione"], cavaliere=pulisci(c[2].get_text(" ")),
+                    noc=squadra["_noc"], cavallo=pulisci(c[3].get_text(" ")),
+                    punteggi=[v for v in valori if v] + (["(scartato)"] if scartato else []),
+                    squadra=squadra["squadra"]))
+            risultato["squadre"].append(squadra)
+        return risultato
+
+    risultato["colonne"] = ["Dressage punti", "Dressage %", "Dressage", "Pos. dopo dressage",
+                            "Cross ostacoli", "Cross tempo", "Dopo cross", "Pos. dopo cross",
+                            "Salto ostacoli", "Salto tempo", "Finale"]
+    for tr in righe:
+        nome = tr.find("span", class_="riderName")
+        if nome is None:
+            continue
+        cavallo = tr.find("span", class_="horseName")
+        immagine = tr.find("img")
+        celle = tr.find_all("td", recursive=False)
+        punteggi = [decimali_col_punto(pulisci(td.get_text(" "))) for td in celle[5:]]
+        finale = tr.find("td", class_="borderCell")
+        testo_finale = decimali_col_punto(pulisci(finale.get_text(" "))) if finale else ""
+        posizione = posizione_da_testo(celle[0].get_text())
+        stato = "" if posizione is not None else (stato_rechenstelle(punteggi) or "NC")
+        risultato["binomi"].append(nuovo_binomio(
+            posizione=posizione, stato=stato,
+            cavaliere=pulisci(nome.get_text(" ")),
+            noc=(immagine.get("alt") or "").upper() if immagine else "",
+            cavallo=pulisci(cavallo.get_text(" ")) if cavallo else "",
+            punteggi=punteggi,
+            finale=testo_finale if posizione is not None else "",
+        ))
+    return risultato
+
+
+# ---------------------------------------------------------------------------
+# 6. STARTBOX SCORING (completo: Kentucky) · 0.4
+# ---------------------------------------------------------------------------
+# Pagina «live» dell'ultima gara: realtime5.startboxscoring.com (ATTENZIONE: la stessa pagina
+# viene riusata per la gara successiva; per questo in gare_extra.csv la riga ha la colonna
+# «controllo» con un testo che deve esserci nella pagina, es. «defender20265»).
+# Tabella <table class="competitors">: righe <tr class="parent"> con td#horse e td#rider,
+# poi nazione, dressage (punti, %, errori, punteggio, posizione), cross (salto, tempo,
+# punteggio, posizione), salto (ostacoli, tempo), finale (punteggio, posizione).
+# Non classificati: nella posizione finale «E» (eliminato), «R» (ritirato), «W» (ritirato
+# prima della visita), «RF» (caduta). Le righe di sezione («Eliminated On Cross-Country»)
+# e le tabelline interne (proprietario, giudici) non hanno td#rider e si saltano.
+
+SIGLE_STARTBOX = {"E": "EL", "EL": "EL", "R": "RT", "RT": "RT", "RET": "RT", "W": "WD", "WD": "WD",
+                  "RF": "EL", "DSQ": "DSQ", "D": "DSQ"}
+
+
+def leggi_startbox(html):
+    soup = BeautifulSoup(html, "html.parser")
+    risultato = {"prova": "", "numero": "", "binomi": [], "squadre": [],
+                 "colonne": ["Dressage punti", "Dressage %", "Errori", "Dressage", "Pos.",
+                             "Cross ostacoli", "Cross tempo", "Dopo cross", "Pos.",
+                             "Salto ostacoli", "Salto tempo", "Finale", "Pos. finale"]}
+    tabella = soup.find("table", class_="competitors")
+    if tabella is None:
+        return risultato
+    # Nome della prova: la riga di titolo sopra la tabella (es. «… Three Day Event CCI5*-L»)
+    for t in soup.find_all(string=re.compile(r"CCI\d\*")):
+        risultato["prova"] = pulisci(t)
+        break
+    for tr in tabella.find_all("tr", class_="parent"):
+        rider = tr.find("td", id="rider")
+        if rider is None or tr.find_parent("table") is not tabella:
+            continue
+        cavallo = tr.find("td", id="horse")
+        celle = tr.find_all("td", recursive=False)
+        testi = [pulisci(td.get_text(" ")) for td in celle]
+        # celle: 0 numero, 1 cavallo, 2 cavaliere, 3 nazione, 4… punteggi; le ultime due = finale, posizione
+        punteggi = [t.replace("--", "") for t in testi[4:]]
+        ultima = testi[-1].replace("=", "").strip()
+        posizione = posizione_da_testo(ultima)
+        stato = ""
+        if posizione is None:
+            stato = SIGLE_STARTBOX.get(ultima.upper(), "") or stato_da_celle(punteggi) or "NC"
+        risultato["binomi"].append(nuovo_binomio(
+            posizione=posizione, stato=stato,
+            cavaliere=pulisci(rider.get_text(" ")),
+            noc=testi[3].upper() if len(testi) > 3 else "",
+            cavallo=pulisci(cavallo.get_text(" ")) if cavallo else "",
+            punteggi=punteggi,
+            finale=testi[-2] if posizione is not None and len(testi) > 1 else "",
         ))
     return risultato
 
@@ -438,4 +693,6 @@ LETTORI = {
     "SCG": leggi_scg,
     "WST": leggi_wst,
     "BADMINTON": leggi_badminton,
+    "RECHENSTELLE": leggi_rechenstelle,      # 0.4
+    "STARTBOX": leggi_startbox,              # 0.4
 }
