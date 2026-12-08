@@ -1,11 +1,13 @@
-# Workflow "Agente Equestrian" - versione 1 (07/12/2026, scheda 70)
+# Workflow "Agente Equestrian" - versione 2 (08/12/2026, scheda 72; la v1 era del 07/12/2026, scheda 70)
+# NOVITÀ v2: alla fine di un lancio vero avvia «ELO Equestrian» nel repo map-q-la28 (scelta «elo»),
+#            che ricalcola l'ELO e aggiorna le pagine equestrian-risultati.html ed equestrian-performance.html.
 # Va messo nel repository vier80/agente-equestrian come  .github/workflows/equestrian.yml
 # («Add file» -> «Create new file», nome .github/workflows/equestrian.yml, incolla, Commit).
 #
 # Si lancia a mano: Actions -> Agente Equestrian -> Run workflow.
 #   dry_run = true  (predefinito) -> PROVA: legge i siti e Notion, NON scrive; rapporto e CSV negli Artifacts
 #   dry_run = false               -> scrive in Notion solo le righe nuove
-# Il lancio automatico (cron-job.org) e l'avvio dell'ELO arriveranno dopo, come per gli altri sport.
+# Il lancio automatico (cron-job.org) arriverà dopo, come per gli altri sport.
 name: Agente Equestrian
 
 on:
@@ -27,6 +29,12 @@ on:
         type: choice
         options: ["false", "true"]
         default: "false"
+      elo:
+        # "false" = non avviare l'ELO alla fine (di norma resta "true")
+        description: "Alla fine avvia il calcolo ELO (solo nei lanci veri)?"
+        type: choice
+        options: ["true", "false"]
+        default: "true"
 
 # un lancio alla volta: due lanci insieme potrebbero scrivere doppioni in Notion
 concurrency:
@@ -63,3 +71,28 @@ jobs:
             prova_equestrian.csv
             pagine/
           if-no-files-found: ignore
+
+      # ------------------------------------------------------------------ NOVITÀ v2
+      - name: Avvia il calcolo ELO (workflow "ELO Equestrian" nel repo map-q-la28)
+        # Solo nei lanci veri (dry_run = false), se elo non è "false" e se non si è chiesta una sola gara.
+        # Parte anche se l'agente ha avuto errori parziali: l'ELO si ricalcola da zero su quello che c'è
+        # in Notion ("!cancelled()" = sempre, tranne se il lancio è stato annullato a mano).
+        if: ${{ !cancelled() && format('{0}', inputs.dry_run) == 'false' && format('{0}', inputs.elo) != 'false' && inputs.solo_gara == '' }}
+        env:
+          # token con permesso "Actions: Read and write" sul repo map-q-la28 (lo stesso del tiro con l'arco)
+          PAGES_TOKEN: ${{ secrets.PAGES_TOKEN }}
+        run: |
+          if [ -z "$PAGES_TOKEN" ]; then
+            echo "ATTENZIONE: il segreto PAGES_TOKEN non c'è, quindi il calcolo ELO non parte."
+            echo "Lancialo a mano: repo map-q-la28 -> Actions -> ELO Equestrian -> Run workflow, senza spunta su solo_prova."
+            exit 1
+          fi
+          if GH_TOKEN="$PAGES_TOKEN" gh workflow run elo-equestrian.yml \
+               --repo "${{ github.repository_owner }}/map-q-la28" \
+               -f solo_prova=false; then
+            echo "Ho avviato 'ELO Equestrian' nel repo map-q-la28 (map-q-la28 -> Actions -> ELO Equestrian)."
+          else
+            echo "ATTENZIONE: non sono riuscito ad avviare 'ELO Equestrian'."
+            echo "Cause probabili: al token PAGES_TOKEN manca 'Actions: Read and write' su map-q-la28, oppure è scaduto."
+            exit 1
+          fi
