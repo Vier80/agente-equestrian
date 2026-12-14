@@ -1,6 +1,16 @@
 #!/usr/bin/env python3
 """Agente Equestrian – risultati di dressage, completo e salto (cronometristi) -> Notion (scheda 70)
 
+Versione 0.5 (14/12/2026): classifiche a squadre che esistono SOLO in PDF
+  - Nuovo fornitore LONGINES_PDF in gare_extra.csv: l'agente scarica il PDF (byte, non testo)
+    e lo legge con leggi_longines_pdf() di lettori_equestrian.py 0.5 (libreria pdfplumber).
+    Primo caso: Mondiali 2026 di salto a squadre (wc26_results_team_championship_final.pdf).
+  - Nel PDF a volte il nome della nazione, di un cavaliere o di un cavallo è un'immagine e manca:
+    l'agente lo completa con i binomi già letti nello stesso lancio (stesso ID FEI del cavallo,
+    oppure stesso cavaliere), cioè dalle classifiche HTML dello stesso campionato.
+  - Squadre eliminate (totale «EL»): Stato = EL e Posizione vuota.
+-------------------------------------
+
 Versione 0.4 (08/12/2026, dopo il controllo di Gualtiero sul database Notion)
 -------------------------------------
   - Nuovi cronometristi nel file gare_extra.csv: RECHENSTELLE (completo: Burghley, Luhmühlen 2026,
@@ -87,7 +97,7 @@ from lettori_equestrian import LETTORI, pulisci
 
 CARTELLA = Path(__file__).resolve().parent
 AVVIO = time.monotonic()
-VERSIONE = "0.4"
+VERSIONE = "0.5"
 
 # ====================================================================== IMPOSTAZIONI
 DATA_INIZIO = os.getenv("DATA_INIZIO", "").strip() or "2025-01-01"
@@ -182,6 +192,11 @@ richieste = Counter()                 # ok, errori
 pagine_salvate = 0
 
 
+def pdf_intero(dati):
+    """0.5: True se il PDF è arrivato per intero (inizia con %PDF e finisce con %%EOF)."""
+    return dati[:5] == b"%PDF-" and b"%%EOF" in dati[-2048:]
+
+
 def pagina_intera(testo, fornitore):
     """True se la pagina sembra arrivata per intero (lezione della sonda 0.2):
     le pagine Longines finiscono con la data di aggiornamento «gg.mm.aaaa - hh:mm:ss»,
@@ -209,6 +224,11 @@ def scarica(url, fornitore="LONGINES", json=False):
             if json:
                 richieste["ok"] += 1
                 return r.json()
+            if fornitore.endswith("_PDF"):          # 0.5: i PDF si tengono come byte
+                if not pdf_intero(r.content):
+                    raise ValueError("PDF tagliato o non valido")
+                richieste["ok"] += 1
+                return r.content
             testo = r.text
             if not pagina_intera(testo, fornitore):
                 raise ValueError("pagina tagliata")
@@ -361,7 +381,8 @@ def righe_da_classifica(r, base, uid_base):
                           "Riga": f"{s['squadra']} (squadra)", "Cavaliere": s["squadra"], "NOC": noc,
                           "ID FEI": "", "Cavallo": "", "ID cavallo": "", "Componenti": membri,
                           "Posizione": s.get("posizione"),
-                          "Stato": "" if s.get("posizione") else "NC",
+                          # 0.5: stato indicato dal lettore (es. «EL» = squadra eliminata), altrimenti NC
+                          "Stato": "" if s.get("posizione") else (s.get("stato") or "NC"),
                           "Punteggio": punteggio_finale(s.get("punteggi", []), s.get("finale", "")),
                           "Dettaglio": " · ".join(s.get("punteggi", [])),
                           "ID univoco": f"{uid_base}|SQUADRA|{chiave(s['squadra'])}"})
@@ -450,7 +471,8 @@ def scelta(v):
 
 # Nome del cronometrista nel campo «Cronometrista» di Notion (0.4: Rechenstelle e StartBox, nuove opzioni)
 NOMI_CRONO = {"LONGINES": "Longines", "SCG": "SCG", "WST": "WST", "BADMINTON": "Badminton",
-              "RECHENSTELLE": "Rechenstelle", "STARTBOX": "StartBox"}
+              "RECHENSTELLE": "Rechenstelle", "STARTBOX": "StartBox",
+              "LONGINES_PDF": "Longines"}             # 0.5: i PDF di Longines/Hippodata
 
 
 def crea_riga(r):
@@ -509,6 +531,41 @@ COLONNE_CSV = ["ID univoco", "Cronometrista", "Torneo", "Livello", "Data", "Disc
                "Componenti", "Punteggio", "Dettaglio", "Fonte"]
 
 
+def ricorda_binomio(memoria, b):
+    """0.5: tiene da parte cavaliere, nazione e cavallo di un binomio letto da una pagina HTML,
+    cercabili per ID FEI del cavallo e per nome del cavaliere."""
+    dati = {"cavaliere": b.get("cavaliere", ""), "noc": b.get("noc", ""), "cavallo": b.get("cavallo", ""),
+            "id_fei": b.get("id_fei", "")}
+    if b.get("id_cavallo"):
+        memoria["cavallo"].setdefault(b["id_cavallo"].upper(), dati)
+    if b.get("cavaliere") and b.get("noc"):
+        memoria["cavaliere"].setdefault(chiave(b["cavaliere"]), dati)
+
+
+def completa_squadre(risultato, memoria):
+    """0.5: nei PDF alcuni nomi sono immagini e mancano. Li completa con i binomi già letti:
+    cavallo e cavaliere dall'ID FEI del cavallo; la nazione dalla nazione dei componenti."""
+    for s in risultato["squadre"]:
+        nazioni = Counter()
+        for c in s["componenti"]:
+            noto = memoria["cavallo"].get((c.get("id_cavallo") or "").upper()) \
+                or memoria["cavaliere"].get(chiave(c.get("cavaliere", ""))) or {}
+            if not c.get("cavaliere"):
+                c["cavaliere"] = noto.get("cavaliere", "")
+            if not c.get("cavallo"):
+                c["cavallo"] = noto.get("cavallo", "")
+            c["noc"] = c.get("noc") or noto.get("noc", "")
+            c["id_fei"] = c.get("id_fei") or noto.get("id_fei", "")
+            if c["noc"]:
+                nazioni[c["noc"]] += 1
+        if not s.get("_noc") and nazioni:
+            s["_noc"] = nazioni.most_common(1)[0][0]
+        if not s.get("squadra"):
+            # nazione scritta come immagine: la squadra prende il nome dal codice (es. «USA»)
+            s["squadra"] = s.get("_noc") or f"Squadra {s.get('posizione') or '?'}"
+            log(f"      · nome della squadra mancante nel PDF: uso «{s['squadra']}» (dai componenti)")
+
+
 def esegui():
     inizio = datetime.strptime(DATA_INIZIO, "%Y-%m-%d").date()
     oggi = date.today()
@@ -555,12 +612,15 @@ def esegui():
 
     # 2) Lettura delle classifiche e scrittura
     uscita, scritte, errori, vuote = [], 0, 0, []
+    gia_letti = {"cavallo": {}, "cavaliere": {}}      # 0.5: binomi già letti (per completare i PDF)
     for fornitore, indirizzo, base, uid_base in da_leggere:
         html = scarica(indirizzo, fornitore)
         if html is None:
             errori += 1
             continue
         controllo = base.pop("_controllo", "")
+        if isinstance(html, bytes):               # 0.5: PDF, il controllo non serve (non sono pagine «live»)
+            controllo = ""
         # (il confronto si fa sul testo con le entità HTML tradotte: «Luhm&uuml;hlen» → «Luhmühlen»)
         if controllo and controllo.lower() not in unescape(html).lower():
             # 0.4: pagina «live» che ora mostra un'altra gara (o non ancora pubblicata): la salto
@@ -568,6 +628,10 @@ def esegui():
             vuote.append(f"{base['Torneo']} · controllo «{controllo}» non trovato")
             continue
         risultato = LETTORI[fornitore](html)
+        if fornitore.endswith("_PDF"):
+            completa_squadre(risultato, gia_letti)     # 0.5: nomi e nazioni mancanti nel PDF
+        for b in risultato["binomi"]:                  # 0.5: memoria dei binomi letti in questo lancio
+            ricorda_binomio(gia_letti, b)
         if not base["Prova"]:
             base["Prova"] = f"{risultato['numero']} · {risultato['prova']}".strip(" ·")
         righe = righe_da_classifica(risultato, base, uid_base)

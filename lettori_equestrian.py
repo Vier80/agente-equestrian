@@ -1,7 +1,13 @@
 # -*- coding: utf-8 -*-
 """
-lettori_equestrian.py  ·  versione 0.4.1 (08/12/2026)  ·  Progetto LA28 di Gualtiero
+lettori_equestrian.py  ·  versione 0.5 (14/12/2026)  ·  Progetto LA28 di Gualtiero
 ==================================================================================
+
+NOVITÀ DELLA 0.5 (14/12/2026)
+  - Nuovo lettore LONGINES_PDF (leggi_longines_pdf): classifiche a squadre che Longines/Hippodata
+    pubblica SOLO in PDF (Mondiali 2026 di salto a squadre). Riceve i BYTE del PDF e usa la libreria
+    pdfplumber (in requirements.txt). Collaudato sul PDF vero dei Mondiali 2026: 31 squadre, 121 binomi,
+    Germania 1ª (4.48), Belgio 2° (11.69), Gran Bretagna 3ª (12.98), Ungheria e Giappone eliminate.
 
 NOVITÀ DELLA 0.4 (controllo di Gualtiero sul database Notion dell'08/12/2026)
   - Nuovo lettore RECHENSTELLE (live.rechenstelle.de): classifiche del completo di Burghley,
@@ -42,6 +48,7 @@ Fornitori (verificati il 07/12/2026, sonda 0.2 da GitHub: tutti rispondono):
   - leggi_badminton()  → sito di Badminton (badminton-horse.co.uk)
   - leggi_rechenstelle() → Rechenstelle (live.rechenstelle.de), completo (0.4)
   - leggi_startbox()   → StartBox Scoring (realtime5.startboxscoring.com), completo (0.4)
+  - leggi_longines_pdf() → classifiche a squadre Longines/Hippodata solo in PDF (0.5)
 
 FORMA DEL RISULTATO (uguale per tutti)
 --------------------------------------
@@ -692,6 +699,114 @@ def leggi_startbox(html):
 
 
 # Tabella che collega il nome del fornitore (come in gare_extra.csv) al lettore
+
+# ---------------------------------------------------------------------------
+# 7. LONGINES / HIPPODATA IN PDF (0.5): classifiche a squadre dei campionati
+# ---------------------------------------------------------------------------
+# Alcune classifiche esistono SOLO in PDF (es. Mondiali 2026 di salto a squadre:
+# results.hippodata.de/2026/2696/docs/wc26_results_team_championship_final.pdf).
+# Il PDF ha testo vero (non immagini), impaginato a blocchi, uno per squadra:
+#   riga di testa:  «1   GERMANY (GER) - Chef d'Equipe: Otto Becker   1st Final ...»
+#                   (il numero grande a sinistra è la POSIZIONE; la scritta «1st» è uguale per tutti
+#                    e non serve; in qualche blocco il nome della nazione è un'immagine e manca)
+#   per ogni binomio, due righe:
+#       «Coolio 42            Marcus Ehning        LR: 128»           (cavallo a sinistra, cavaliere al centro)
+#       «466  bay / 13y / G / ... / 105XB45   1.78   0   0»          (numero di testiera, dettagli con
+#                                                                     l'ID FEI del cavallo, tempo, giro 1, giro 2)
+#   riga finale:    «136.000 EUR  TEAM TOTAL  3.48  0  1  4.48»      (tempo, giro 1, giro 2, totale)
+# I punteggi tra parentesi sono quelli scartati; «EL», «RT», «WD» = eliminato, ritirato, non partito.
+# Il lettore usa la POSIZIONE delle parole nella pagina (colonne fisse), non solo il testo.
+
+ID_CAVALLO = re.compile(r"^\d{3}[A-Z]{2}\d{2}$")          # es. 105XB45
+NOC_TESTA = re.compile(r"\(([A-Z]{3})\)")
+
+
+def _righe_di_parole(parole, tolleranza=2.5):
+    """Raggruppa le parole della pagina in righe (stessa altezza, ±tolleranza)."""
+    righe = []
+    for w in sorted(parole, key=lambda w: (round(w["top"]), w["x0"])):
+        if righe and abs(righe[-1][0] - w["top"]) <= tolleranza:
+            righe[-1][1].append(w)
+        else:
+            righe.append([w["top"], [w]])
+    return [(top, sorted(ws, key=lambda w: w["x0"])) for top, ws in righe]
+
+
+def leggi_longines_pdf(dati):
+    """Classifica a squadre in PDF (Longines/Hippodata). «dati» sono i BYTE del file PDF."""
+    import io
+    import pdfplumber                         # libreria per leggere il testo dei PDF (requirements.txt)
+    risultato = {"prova": "", "numero": "", "colonne": ["Tempo", "Giro 1", "Giro 2", "Totale"],
+                 "binomi": [], "squadre": []}
+    parole = []                               # tutte le parole del PDF, pagina dopo pagina
+    with pdfplumber.open(io.BytesIO(dati)) as pdf:
+        for n, pagina in enumerate(pdf.pages):
+            for w in pagina.extract_words(extra_attrs=["size"]):
+                w["top"] += n * 10000         # le pagine una sotto l'altra, così l'ordine resta giusto
+                parole.append(w)
+    righe = _righe_di_parole(parole)
+    # Nome della prova: le prime due righe del PDF (es. «FEI Jumping World Championship – Team ·
+    # Overall Team Classification»)
+    titolo = [pulisci(" ".join(w["text"] for w in ws)) for _, ws in righe[:2]]
+    risultato["prova"] = " · ".join(t for t in titolo if t)[:250]
+    squadra = None
+    for top, ws in righe:
+        testi = [w["text"] for w in ws]
+        primo = ws[0]
+        # --- inizio di una squadra: numero grande a sinistra (x < 50, carattere ≥ 10.5)
+        if primo["x0"] < 50 and primo["text"].isdigit() and primo["size"] >= 10.5:
+            testa = pulisci(" ".join(w["text"] for w in ws if 60 < w["x0"] < 420))
+            m = NOC_TESTA.search(testa)
+            nome = pulisci(testa[:m.start()]) if m else ""
+            squadra = {"squadra": nome, "posizione": int(primo["text"]), "componenti": [],
+                       "_noc": m.group(1) if m else "", "punteggi": [], "finale": "", "stato": ""}
+            risultato["squadre"].append(squadra)
+            continue
+        if squadra is None:
+            continue
+        # --- riga del totale della squadra
+        if "TOTAL" in testi and "TEAM" in testi:
+            alto = next(w["top"] for w in ws if w["text"] == "TOTAL")
+            dopo = [w for w in parole if abs(w["top"] - alto) <= 3 and w["x0"] > 420]
+            tempo = " ".join(w["text"] for w in dopo if w["x0"] < 462)
+            g1 = " ".join(w["text"] for w in dopo if 462 <= w["x0"] < 500)
+            g2 = " ".join(w["text"] for w in dopo if 500 <= w["x0"] < 535)
+            totale = " ".join(w["text"] for w in dopo if w["x0"] >= 535)
+            squadra["punteggi"] = [tempo, g1, g2, totale]
+            if totale.upper() in STATI:                 # es. «EL»: squadra eliminata, senza posizione
+                squadra["stato"] = SIGLE.get(totale.upper(), totale.upper())
+                squadra["posizione"] = None
+            else:
+                squadra["finale"] = totale
+            squadra = None
+            continue
+        # --- riga dei dettagli di un binomio: numero di testiera a x ≈ 59
+        if 50 <= primo["x0"] < 80 and primo["text"].isdigit():
+            # cavallo e cavaliere sono nella riga appena sopra (8-18 punti più in alto)
+            sopra = [w for t, r in righe if top - 18 <= t <= top - 6 for w in r]
+            cavallo = pulisci(" ".join(w["text"] for w in sopra if 80 <= w["x0"] < 220))
+            cavaliere = pulisci(" ".join(w["text"] for w in sopra if 220 <= w["x0"] < 375))
+            id_cav = next((w["text"] for w in ws if ID_CAVALLO.match(w["text"])), "")
+            # tempo e punteggi: parole a destra, alla stessa altezza del numero di testiera (±3 punti)
+            # (si cercano tra TUTTE le parole: possono finire in una «riga» diversa da quella dei dettagli)
+            vicine = [w for w in parole if abs(w["top"] - primo["top"]) <= 3 and w["x0"] >= 420]
+            tempo = " ".join(w["text"] for w in vicine if w["x0"] < 462)
+            g1 = " ".join(w["text"] for w in vicine if 462 <= w["x0"] < 500)
+            g2 = " ".join(w["text"] for w in vicine if 500 <= w["x0"] < 540)
+            punteggi = [tempo, g1, g2]
+            stato = stato_da_celle([g1, g2])
+            squadra["componenti"].append(nuovo_binomio(
+                posizione=None, stato=stato or "-", cavaliere=cavaliere, cavallo=cavallo,
+                id_cavallo=id_cav, punteggi=punteggi, squadra=squadra["squadra"]))
+            # (stato «-» solo per non far scattare «NC» in nuovo_binomio: nei componenti non serve)
+            if squadra["componenti"][-1]["stato"] == "-":
+                squadra["componenti"][-1]["stato"] = ""
+    # Controllo di sicurezza: se il PDF ha un formato diverso da quello atteso, meglio nessuna riga
+    # che righe sbagliate. Si tengono solo le squadre con almeno 3 binomi e con la riga del totale.
+    risultato["squadre"] = [q for q in risultato["squadre"]
+                            if len(q["componenti"]) >= 3 and q["punteggi"]]
+    return risultato
+
 LETTORI = {
     "LONGINES": leggi_longines,
     "SCG": leggi_scg,
@@ -699,4 +814,5 @@ LETTORI = {
     "BADMINTON": leggi_badminton,
     "RECHENSTELLE": leggi_rechenstelle,      # 0.4
     "STARTBOX": leggi_startbox,              # 0.4
+    "LONGINES_PDF": leggi_longines_pdf,      # 0.5: riceve i BYTE del PDF, non il testo HTML
 }

@@ -1,9 +1,11 @@
-# gare_extra.csv · Progetto LA28 · agente equestrian · versione 0.2 (08/12/2026)
+# gare_extra.csv · Progetto LA28 · agente equestrian · versione 0.3 (14/12/2026)
+# 0.3: fornitore LONGINES_PDF per le classifiche a squadre che Longines pubblica solo in PDF
 # Gare NON cronometrate da Longines (quelle Longines l'agente le trova da solo nel calendario).
 # Una riga per prova. Le righe che iniziano con # sono commenti e vengono ignorate.
 # Per aggiungere una gara mancante: copiare una riga, cambiare i valori, Commit.
 # Colonne (separate da punto e virgola):
-#   fornitore  = SCG, WST, BADMINTON, RECHENSTELLE o STARTBOX (i lettori disponibili)
+#   fornitore  = SCG, WST, BADMINTON, RECHENSTELLE, STARTBOX o LONGINES_PDF (i lettori disponibili)
+#                LONGINES_PDF (0.3) = classifica a squadre in PDF di results.hippodata.de (indirizzo del .pdf)
 #   indirizzo  = pagina della classifica (per SCG e WST la pagina «result» della prova)
 #   livello    = Rolex Grand Slam, Coppa del Mondo, Nations Cup, Grand Prix 5*, Campionati del Mondo,
 #                Campionati Europei, CCI5*-L
@@ -51,8 +53,13 @@ RECHENSTELLE;https://live.rechenstelle.de/2025/maryland/leaderboard01.html;CCI5*
 WST;https://results.worldsporttiming.com/2025/les-5-etoiles-de-pau/competition/SJ/result;CCI5*-L;Eventing;Individuale;Les 5 Etoiles de Pau 2025;2025-10-26;
 WST;https://results.worldsporttiming.com/2026/les-5-etoiles-de-pau/competition/SJ/result;CCI5*-L;Eventing;Individuale;Les 5 Etoiles de Pau 2026;2026-10-25;
 #
+# ===== CLASSIFICHE A SQUADRE SOLO IN PDF (Longines/Hippodata), dalla 0.3 =====
+# Il PDF dei Mondiali 2026 è stato collaudato; quello degli Europei 2025 va controllato nel rapporto
+# (se il formato è diverso, la classifica risulta «vuota» e non si scrive nulla).
+LONGINES_PDF;https://results.hippodata.de/2026/2696/docs/wc26_results_team_championship_final.pdf;Campionati del Mondo;Jumping;Squadra;FEI World Championships Aachen 2026;2026-08-23;
+LONGINES_PDF;https://results.hippodata.de/2025/2580/docs/r_c2_team_final.pdf;Campionati Europei;Jumping;Squadra;Longines FEI Jumping European Championship 2025;2025-07-20;
+#
 # ===== [DA VERIFICARE] ancora senza una pagina HTML leggibile =====
 # Kentucky 2025 (StartBox ha solo la pagina live dell'ultima edizione), Adelaide 2025 e 2026,
 # Europei completo Blenheim 2025 (solo PDF), Spruce Meadows Nations Cup (solo PDF),
-# Mondiali 2026 salto a squadre e classifica finale individuale (solo PDF Longines),
 # Aquisgrana 2025 dressage a squadre (solo PDF), Europei dressage Crozet 2025. Maryland 2026: annullato.
