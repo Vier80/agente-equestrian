@@ -1,6 +1,14 @@
 #!/usr/bin/env python3
 """Agente Equestrian – risultati di dressage, completo e salto (cronometristi) -> Notion (scheda 70)
 
+Versione 0.6 (17/12/2026): altri PDF a squadre (lettori_equestrian.py 0.6)
+  - Nuovi fornitori in gare_extra.csv: SCG_PDF (Aquisgrana 2025, dressage a squadre), WST_PDF
+    (Spruce Meadows 2026, Nations Cup) e BLENHEIM_PDF (Europei di completo 2025 a squadre).
+  - L'«indirizzo» di gare_extra.csv può essere anche un FILE del repository (es. pdf/blenheim_2025.pdf):
+    serve per i PDF di cui non si conosce il link. In Notion, come «Fonte», va il link al file su GitHub.
+  - Cronometrista in Notion: SCG_PDF → SCG, WST_PDF → WST, BLENHEIM_PDF → Blenheim (opzione nuova).
+-------------------------------------
+
 Versione 0.5 (14/12/2026): classifiche a squadre che esistono SOLO in PDF
   - Nuovo fornitore LONGINES_PDF in gare_extra.csv: l'agente scarica il PDF (byte, non testo)
     e lo legge con leggi_longines_pdf() di lettori_equestrian.py 0.5 (libreria pdfplumber).
@@ -97,7 +105,7 @@ from lettori_equestrian import LETTORI, pulisci
 
 CARTELLA = Path(__file__).resolve().parent
 AVVIO = time.monotonic()
-VERSIONE = "0.5"
+VERSIONE = "0.6"
 
 # ====================================================================== IMPOSTAZIONI
 DATA_INIZIO = os.getenv("DATA_INIZIO", "").strip() or "2025-01-01"
@@ -211,6 +219,20 @@ def scarica(url, fornitore="LONGINES", json=False):
     """Scarica una pagina; riprova fino a 3 volte (errori di rete, pagine tagliate).
     Restituisce il testo (o i dati JSON) oppure None."""
     global pagine_salvate
+    if not url.lower().startswith("http"):
+        # 0.6: file del repository (es. «pdf/blenheim_2025.pdf») invece di un indirizzo web
+        file = CARTELLA / url
+        if not file.exists():
+            log(f"    ERRORE: file {url} non trovato nel repository")
+            richieste["errori"] += 1
+            return None
+        dati = file.read_bytes()
+        if fornitore.endswith("_PDF") and not pdf_intero(dati):
+            log(f"    ERRORE: {url} non è un PDF intero")
+            richieste["errori"] += 1
+            return None
+        richieste["ok"] += 1
+        return dati if fornitore.endswith("_PDF") else dati.decode("utf-8", "replace")
     for tentativo in range(3):
         try:
             time.sleep(PAUSA)
@@ -472,7 +494,9 @@ def scelta(v):
 # Nome del cronometrista nel campo «Cronometrista» di Notion (0.4: Rechenstelle e StartBox, nuove opzioni)
 NOMI_CRONO = {"LONGINES": "Longines", "SCG": "SCG", "WST": "WST", "BADMINTON": "Badminton",
               "RECHENSTELLE": "Rechenstelle", "STARTBOX": "StartBox",
-              "LONGINES_PDF": "Longines"}             # 0.5: i PDF di Longines/Hippodata
+              "LONGINES_PDF": "Longines",             # 0.5: i PDF di Longines/Hippodata
+              "SCG_PDF": "SCG", "WST_PDF": "WST",     # 0.6
+              "BLENHEIM_PDF": "Blenheim"}             # 0.6: opzione nuova di «Cronometrista»
 
 
 def crea_riga(r):
@@ -599,8 +623,13 @@ def esegui():
             da_leggere.append(("LONGINES", indirizzo, base, f"LON|{g['id']}|{numero}"))
     for r in leggi_extra():
         fornitore = r["fornitore"].upper()
+        fonte = r["indirizzo"]
+        if not fonte.lower().startswith("http"):
+            # 0.6: file del repository → link al file su GitHub (la colonna «Fonte» di Notion è un URL)
+            repo = os.environ.get("GITHUB_REPOSITORY", "vier80/agente-equestrian")
+            fonte = f"https://github.com/{repo}/blob/main/{fonte.lstrip('/')}"
         base = {"Cronometrista": fornitore, "Torneo": r.get("torneo", ""), "Disciplina": r.get("disciplina", ""),
-                "Livello": r.get("livello", ""), "Data": r.get("data", ""), "Fonte": r["indirizzo"], "Prova": ""}
+                "Livello": r.get("livello", ""), "Data": r.get("data", ""), "Fonte": fonte, "Prova": ""}
         uid = f"{fornitore[:3]}|{re.sub(r'^https?://', '', r['indirizzo']).rstrip('/')}"
         if r.get("controllo"):
             # 0.4: le pagine «live» (stesso indirizzo per gare diverse) hanno nell'ID anche il controllo,

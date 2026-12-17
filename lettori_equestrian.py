@@ -1,7 +1,14 @@
 # -*- coding: utf-8 -*-
 """
-lettori_equestrian.py  ·  versione 0.5 (14/12/2026)  ·  Progetto LA28 di Gualtiero
+lettori_equestrian.py  ·  versione 0.6 (17/12/2026)  ·  Progetto LA28 di Gualtiero
 ==================================================================================
+
+NOVITÀ DELLA 0.6 (17/12/2026)
+  - Tre nuovi lettori di PDF a squadre, collaudati sui PDF veri portati da Gualtiero:
+      leggi_scg_pdf()      (SCG_PDF)      Aquisgrana 2025, D7 dressage a squadre: 9 squadre, Germania 1ª (232.065)
+      leggi_wst_pdf()      (WST_PDF)      Spruce Meadows 2026, Nations Cup 824: 9 squadre, Germania 1ª (4)
+      leggi_blenheim_pdf() (BLENHEIM_PDF) Europei di completo 2025: 9 squadre, Germania 1ª (124.9)
+  - Nazioni scritte per esteso → codice CIO (dizionario NAZIONI_NOC); «ELM» = eliminato (EL).
 
 NOVITÀ DELLA 0.5 (14/12/2026)
   - Nuovo lettore LONGINES_PDF (leggi_longines_pdf): classifiche a squadre che Longines/Hippodata
@@ -49,6 +56,7 @@ Fornitori (verificati il 07/12/2026, sonda 0.2 da GitHub: tutti rispondono):
   - leggi_rechenstelle() → Rechenstelle (live.rechenstelle.de), completo (0.4)
   - leggi_startbox()   → StartBox Scoring (realtime5.startboxscoring.com), completo (0.4)
   - leggi_longines_pdf() → classifiche a squadre Longines/Hippodata solo in PDF (0.5)
+  - leggi_scg_pdf(), leggi_wst_pdf(), leggi_blenheim_pdf() → altri PDF a squadre (0.6)
 
 FORMA DEL RISULTATO (uguale per tutti)
 --------------------------------------
@@ -81,7 +89,7 @@ from bs4 import BeautifulSoup, NavigableString
 
 # Parole che indicano un binomio non classificato (ritirato, eliminato...)
 # (le lettere singole «E» e «R» non si usano: sono ambigue, es. «R1» = primo giro)
-STATI = {"RT", "EL", "WD", "DNS", "DNF", "RET", "DSQ", "DQ", "NS", "ELIM",
+STATI = {"RT", "EL", "WD", "DNS", "DNF", "RET", "DSQ", "DQ", "NS", "ELIM", "ELM",
          "RETIRED", "ELIMINATED", "WITHDRAWN", "WFR"}
 
 
@@ -101,7 +109,7 @@ def posizione_da_testo(testo):
 
 
 # Stati scritti in modi diversi dai siti → una sola sigla (le opzioni di «Stato» in Notion)
-SIGLE = {"DQ": "DSQ", "ELIMINATED": "EL", "ELIM": "EL", "RETIRED": "RT",
+SIGLE = {"DQ": "DSQ", "ELIMINATED": "EL", "ELIM": "EL", "ELM": "EL", "RETIRED": "RT",
          "WITHDRAWN": "WD", "WFR": "WD", "NS": "DNS"}
 
 
@@ -807,6 +815,186 @@ def leggi_longines_pdf(dati):
                             if len(q["componenti"]) >= 3 and q["punteggi"]]
     return risultato
 
+
+# ---------------------------------------------------------------------------
+# 8. ALTRI PDF A SQUADRE (0.6): SCG (Aquisgrana), WST (Spruce Meadows), Blenheim
+# ---------------------------------------------------------------------------
+# Nazioni scritte per esteso nei PDF → codice CIO (serve quando il PDF non dà il codice)
+NAZIONI_NOC = {
+    "GERMANY": "GER", "IRELAND": "IRL", "FRANCE": "FRA", "SWITZERLAND": "SUI", "AUSTRIA": "AUT",
+    "GREAT BRITAIN": "GBR", "BELGIUM": "BEL", "ITALY": "ITA", "SWEDEN": "SWE", "DENMARK": "DEN",
+    "NETHERLANDS": "NED", "THE NETHERLANDS": "NED", "PORTUGAL": "POR", "SPAIN": "ESP",
+    "UNITED STATES OF AMERICA": "USA", "USA": "USA", "CANADA": "CAN", "MEXICO": "MEX",
+    "BRAZIL": "BRA", "ARGENTINA": "ARG", "AUSTRALIA": "AUS", "NEW ZEALAND": "NZL", "JAPAN": "JPN",
+    "NORWAY": "NOR", "FINLAND": "FIN", "POLAND": "POL", "CZECH REPUBLIC": "CZE", "CZECHIA": "CZE",
+    "HUNGARY": "HUN", "SAUDI ARABIA": "KSA", "EGYPT": "EGY", "ISRAEL": "ISR", "LUXEMBOURG": "LUX",
+    "UNITED ARAB EMIRATES": "UAE", "CHINA": "CHN", "UKRAINE": "UKR", "COLOMBIA": "COL",
+    "SOUTH AFRICA": "RSA", "TÜRKIYE": "TUR", "TURKEY": "TUR", "CHILE": "CHI", "QATAR": "QAT",
+}
+
+
+def _noc_da_nome(nome):
+    return NAZIONI_NOC.get(pulisci(nome).upper(), "")
+
+
+def _parole_pdf(dati, x_tolleranza=3):
+    """Tutte le parole di un PDF (pagine una sotto l'altra) e il testo riga per riga."""
+    import io
+    import pdfplumber
+    parole, testo = [], []
+    with pdfplumber.open(io.BytesIO(dati)) as pdf:
+        for n, pagina in enumerate(pdf.pages):
+            for w in pagina.extract_words(x_tolerance=x_tolleranza):
+                w["top"] += n * 10000
+                parole.append(w)
+            testo.extend((pagina.extract_text(x_tolerance=x_tolleranza) or "").splitlines())
+    return parole, testo
+
+
+def _tieni_squadre_valide(risultato):
+    """Stesso controllo di sicurezza del lettore Longines: almeno 3 binomi e un totale."""
+    risultato["squadre"] = [q for q in risultato["squadre"] if len(q["componenti"]) >= 3 and q["punteggi"]]
+    return risultato
+
+
+def _binomio_pdf(cavaliere, cavallo, punteggi, squadra, noc=""):
+    """Un componente di squadra: lo stato (EL, RT, WD…) si cerca nei punteggi."""
+    b = nuovo_binomio(posizione=None, stato=stato_da_celle(punteggi) or "-", cavaliere=pulisci(cavaliere),
+                      noc=noc, cavallo=pulisci(cavallo), punteggi=punteggi, squadra=squadra)
+    if b["stato"] == "-":
+        b["stato"] = ""
+    return b
+
+
+# --- 8a. SCG Visual (Aquisgrana): «D7 Lambertz Nationenpreis · Team Classification»
+#   «1 GERMANY Total: 232.065 € 11.500,00»
+#   «305 DENOIX PCH - OLDBG Katharina HEMMER 75.413»     (numero, CAVALLO - libro genealogico, cavaliere, punteggio)
+SCG_SQUADRA = re.compile(r"^(\d+)\s+(.+?)\s+Total:\s*([\d.,]+)")
+SCG_BINOMIO = re.compile(r"^(\d{1,4})\s+(.+?)\s+-\s+([A-Z]{2,6})\s+(.+?)\s+(\(?[\d.,]+\)?|\(?[A-Z]{2,4}\)?)$")
+
+
+def leggi_scg_pdf(dati):
+    _, righe = _parole_pdf(dati)
+    risultato = {"prova": "", "numero": "", "colonne": ["Totale"], "binomi": [], "squadre": []}
+    risultato["prova"] = " · ".join(pulisci(r) for r in righe[:3] if pulisci(r))[:250]
+    m0 = re.match(r"^([A-Z]{1,2}\d+)\s", righe[0] if righe else "")
+    risultato["numero"] = m0.group(1) if m0 else ""
+    squadra = None
+    for r in righe:
+        r = pulisci(r)
+        m = SCG_SQUADRA.match(r)
+        if m:
+            nome = pulisci(m.group(2))
+            squadra = {"squadra": nome, "posizione": int(m.group(1)), "componenti": [], "_noc": _noc_da_nome(nome),
+                       "punteggi": [m.group(3)], "finale": m.group(3), "stato": ""}
+            risultato["squadre"].append(squadra)
+            continue
+        m = SCG_BINOMIO.match(r)
+        if m and squadra is not None:
+            squadra["componenti"].append(_binomio_pdf(m.group(4), m.group(2), [m.group(5)], squadra["squadra"],
+                                                      squadra["_noc"]))
+    return _tieni_squadre_valide(risultato)
+
+
+# --- 8b. World Sport Timing (Spruce Meadows): «824 - BMO Nations' Cup · International Ring Standings»
+#   riga sopra la squadra: penalità «4 0 4» (giro 1, giro 2, totale; «EL» se eliminata)
+#   «1. Germany - Chef d'Equipe: Otto BECKER»  (senza numero = squadra senza posizione)
+#   «GER 208.64 211.00 211.00»                 (codice e tempi)
+#   «606 PEPITA VAN T MEULENHOF BR Daniel DEUSSER 4 0»   (numero, CAVALLO, cavaliere, giro 1, giro 2)
+def leggi_wst_pdf(dati):
+    parole, righe_testo = _parole_pdf(dati, x_tolleranza=1)
+    risultato = {"prova": "", "numero": "", "colonne": ["Giro 1", "Giro 2", "Totale"], "binomi": [], "squadre": []}
+    risultato["prova"] = " · ".join(pulisci(r) for r in righe_testo[:2] if pulisci(r))[:250]
+    m0 = re.match(r"^(\d+)\s", righe_testo[0] if righe_testo else "")
+    risultato["numero"] = m0.group(1) if m0 else ""
+    righe = _righe_di_parole(parole)
+    squadra = None
+    for i, (top, ws) in enumerate(righe):
+        testi = [w["text"] for w in ws]
+        if "Chef" in testi and any(t.startswith("d'Equipe") for t in testi):
+            posizione = None
+            if re.match(r"^\d+\.$", ws[0]["text"]) and ws[0]["x0"] < 60:
+                posizione = int(ws[0]["text"][:-1])
+            nome = pulisci(" ".join(w["text"] for w in ws if 60 < w["x0"] and w["x1"] < ws[testi.index("Chef")]["x0"]))
+            nome = nome.rstrip(" -")
+            # penalità: riga appena sopra (2-10 punti), parole a destra
+            sopra = [w for t, r in righe[max(0, i - 2):i] if 1 <= top - t <= 10 for w in r if w["x0"] > 460]
+            g1 = " ".join(w["text"] for w in sopra if w["x0"] < 500)
+            g2 = " ".join(w["text"] for w in sopra if 500 <= w["x0"] < 535)
+            tot = " ".join(w["text"] for w in sopra if w["x0"] >= 535)
+            # codice della nazione: riga subito sotto, parola di 3 lettere maiuscole
+            sotto = [w for t, r in righe[i + 1:i + 3] if 0 < t - top <= 14 for w in r]
+            noc = next((w["text"] for w in sotto if re.fullmatch(r"[A-Z]{3}", w["text"])), "") or _noc_da_nome(nome)
+            stato = ""
+            if posizione is None:
+                stato = "EL"
+            squadra = {"squadra": nome, "posizione": posizione, "componenti": [], "_noc": noc,
+                       "punteggi": [g1, g2, tot or ("EL" if stato else "")],
+                       "finale": tot or ("EL" if stato else g1), "stato": stato}
+            risultato["squadre"].append(squadra)
+            continue
+        if squadra is None:
+            continue
+        primo = ws[0]
+        if primo["x0"] < 60 and re.fullmatch(r"\d{2,4}", primo["text"]) and len(ws) >= 3:
+            # binomio: cavallo (maiuscolo) poi cavaliere; il cavaliere comincia dalla prima parola NON tutta
+            # maiuscola (il nome proprio, es. «Daniel»); punteggi a destra (x > 460)
+            centro = [w for w in ws[1:] if w["x0"] < 460]
+            k = next((j for j, w in enumerate(centro) if re.search(r"[a-zà-ÿ]", w["text"])), len(centro))
+            cavallo = " ".join(w["text"] for w in centro[:k]).replace(" - ", "-")
+            cavaliere = " ".join(w["text"] for w in centro[k:])
+            g1 = " ".join(w["text"] for w in ws if 460 <= w["x0"] < 500)
+            g2 = " ".join(w["text"] for w in ws if 500 <= w["x0"] < 535)
+            squadra["componenti"].append(_binomio_pdf(cavaliere, cavallo, [g1, g2], squadra["squadra"],
+                                                      squadra["_noc"]))
+    return _tieni_squadre_valide(risultato)
+
+
+# --- 8c. Blenheim 2025 (Europei di completo): «Team Results - Final»
+#   «GERMANY 124.9 1st» · «Chef d'Equipe: …» · intestazione «No Athlete Horse Dr XC SJ Score»
+#   «6 Libussa LÜBBEKE CARAMIA 34 28.3 30.0 13.2 (71.5)»  → le colonne si prendono dalla posizione
+#   delle parole dell'intestazione (Athlete, Horse, Dr, XC, SJ, Score)
+BLENHEIM_SQUADRA = re.compile(r"^(.+?)\s+([\d.]+)\s+(\d+)(st|nd|rd|th)$")
+
+
+def leggi_blenheim_pdf(dati):
+    parole, righe_testo = _parole_pdf(dati)
+    risultato = {"prova": "", "numero": "", "colonne": ["Dressage", "Cross", "Salto", "Totale"],
+                 "binomi": [], "squadre": []}
+    risultato["prova"] = " · ".join(pulisci(r) for r in righe_testo[:2] if pulisci(r))[:250]
+    righe = _righe_di_parole(parole)
+    colonne = None                                  # posizioni x delle colonne, dall'intestazione
+    squadra = None
+    for top, ws in righe:
+        testo = pulisci(" ".join(w["text"] for w in ws))
+        testi = [w["text"] for w in ws]
+        if testi[:3] == ["No", "Athlete", "Horse"]:
+            colonne = {w["text"]: w["x0"] for w in ws}
+            continue
+        m = BLENHEIM_SQUADRA.match(testo)
+        if m and not testi[0].isdigit():
+            nome = pulisci(m.group(1))
+            squadra = {"squadra": nome, "posizione": int(m.group(3)), "componenti": [], "_noc": _noc_da_nome(nome),
+                       "punteggi": [m.group(2)], "finale": m.group(2), "stato": ""}
+            risultato["squadre"].append(squadra)
+            continue
+        if squadra is None or colonne is None or not testi[0].isdigit():
+            continue
+        x_cav, x_dr = colonne["Horse"] - 3, colonne["Dr"] - 8
+        cavaliere = " ".join(w["text"] for w in ws[1:] if w["x0"] < x_cav)
+        cavallo = " ".join(w["text"] for w in ws if x_cav <= w["x0"] < x_dr)
+        def col(da, a):
+            return " ".join(w["text"] for w in ws if da <= w["x0"] < a)
+        dr = col(x_dr, colonne["XC"] - 8)
+        if not re.fullmatch(r"\(?[\d.]+\)?|[A-Z]{2,4}", dr or "-"):
+            continue                              # non è una riga di binomio (es. «9 Teams Technical Delegate…»)
+        xc = col(colonne["XC"] - 8, colonne["SJ"] - 8)
+        sj = col(colonne["SJ"] - 8, colonne["Score"] - 8)
+        tot = col(colonne["Score"] - 8, 10000)
+        squadra["componenti"].append(_binomio_pdf(cavaliere, cavallo, [dr, xc, sj, tot], squadra["squadra"],
+                                                  squadra["_noc"]))
+    return _tieni_squadre_valide(risultato)
+
 LETTORI = {
     "LONGINES": leggi_longines,
     "SCG": leggi_scg,
@@ -815,4 +1003,7 @@ LETTORI = {
     "RECHENSTELLE": leggi_rechenstelle,      # 0.4
     "STARTBOX": leggi_startbox,              # 0.4
     "LONGINES_PDF": leggi_longines_pdf,      # 0.5: riceve i BYTE del PDF, non il testo HTML
+    "SCG_PDF": leggi_scg_pdf,                # 0.6: squadre di Aquisgrana (dressage)
+    "WST_PDF": leggi_wst_pdf,                # 0.6: Nations Cup di Spruce Meadows
+    "BLENHEIM_PDF": leggi_blenheim_pdf,      # 0.6: Europei di completo 2025 a squadre
 }

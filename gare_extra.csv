@@ -1,4 +1,5 @@
-# gare_extra.csv · Progetto LA28 · agente equestrian · versione 0.3 (14/12/2026)
+# gare_extra.csv · Progetto LA28 · agente equestrian · versione 0.4 (17/12/2026)
+# 0.4: SCG_PDF, WST_PDF, BLENHEIM_PDF; «indirizzo» può essere un file del repository (cartella pdf/)
 # 0.3: fornitore LONGINES_PDF per le classifiche a squadre che Longines pubblica solo in PDF
 # Gare NON cronometrate da Longines (quelle Longines l'agente le trova da solo nel calendario).
 # Una riga per prova. Le righe che iniziano con # sono commenti e vengono ignorate.
@@ -6,6 +7,8 @@
 # Colonne (separate da punto e virgola):
 #   fornitore  = SCG, WST, BADMINTON, RECHENSTELLE, STARTBOX o LONGINES_PDF (i lettori disponibili)
 #                LONGINES_PDF (0.3) = classifica a squadre in PDF di results.hippodata.de (indirizzo del .pdf)
+#                SCG_PDF, WST_PDF, BLENHEIM_PDF (0.4) = PDF a squadre di SCG, World Sport Timing, Blenheim
+#   indirizzo  = (0.4) per i PDF anche un file del repository, es. pdf/blenheim_2025_squadre.pdf
 #   indirizzo  = pagina della classifica (per SCG e WST la pagina «result» della prova)
 #   livello    = Rolex Grand Slam, Coppa del Mondo, Nations Cup, Grand Prix 5*, Campionati del Mondo,
 #                Campionati Europei, CCI5*-L
@@ -58,8 +61,12 @@ WST;https://results.worldsporttiming.com/2026/les-5-etoiles-de-pau/competition/S
 # (se il formato è diverso, la classifica risulta «vuota» e non si scrive nulla).
 LONGINES_PDF;https://results.hippodata.de/2026/2696/docs/wc26_results_team_championship_final.pdf;Campionati del Mondo;Jumping;Squadra;FEI World Championships Aachen 2026;2026-08-23;
 LONGINES_PDF;https://results.hippodata.de/2025/2580/docs/r_c2_team_final.pdf;Campionati Europei;Jumping;Squadra;Longines FEI Jumping European Championship 2025;2025-07-20;
+# --- dalla 0.4: PDF di altri cronometristi, salvati nella cartella pdf/ del repository ---
+SCG_PDF;pdf/aachen_2025_dressage_squadre_D7.pdf;Nations Cup;Dressage;Squadra;CHIO Aachen 2025 - Dressage CDIO5*;2025-07-03;
+WST_PDF;pdf/spruce_meadows_2026_nations_cup_824.pdf;Nations Cup;Jumping;Squadra;Spruce Meadows Masters 2026 - Nations Cup;2026-09-12;
+BLENHEIM_PDF;pdf/blenheim_2025_completo_squadre.pdf;Campionati Europei;Eventing;Squadra;FEI Eventing European Championship Blenheim 2025;2025-09-21;
 #
 # ===== [DA VERIFICARE] ancora senza una pagina HTML leggibile =====
 # Kentucky 2025 (StartBox ha solo la pagina live dell'ultima edizione), Adelaide 2025 e 2026,
-# Europei completo Blenheim 2025 (solo PDF), Spruce Meadows Nations Cup (solo PDF),
-# Aquisgrana 2025 dressage a squadre (solo PDF), Europei dressage Crozet 2025. Maryland 2026: annullato.
+# Spruce Meadows Nations Cup 2025 (PDF non ancora trovato),
+# Europei dressage Crozet 2025. Maryland 2026: annullato.
